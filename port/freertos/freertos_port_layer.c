@@ -177,7 +177,8 @@ TickType_t pouch_timeout_to_freertos_ticks(int32_t pouch_timeout)
         return 0;
     }
 
-    return (TickType_t) ms_to_ticks(pouch_timeout);
+    /* A wait of N ticks ends at the Nth tick interrupt, so the first tick may be almost over */
+    return (TickType_t) ms_to_ticks(pouch_timeout) + 1;
 }
 
 /*
@@ -210,7 +211,7 @@ uint64_t pouch_freertos_timepoint_calc(uint64_t now, int32_t timeout)
         return 0;
     }
 
-    return now + ms_to_ticks(timeout);
+    return now + pouch_timeout_to_freertos_ticks(timeout);
 }
 
 int32_t pouch_freertos_timepoint_timeout(uint64_t tp, uint64_t now)

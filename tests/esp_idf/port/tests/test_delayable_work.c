@@ -60,7 +60,7 @@ void test_delayable_work_schedule_delayed(void)
     TEST_ASSERT_EQUAL_INT(0, ctx.call_count);
 
     /* Wait for it to fire */
-    vTaskDelay(pdMS_TO_TICKS(60));
+    vTaskDelay(pdMS_TO_TICKS(80));
     TEST_ASSERT_EQUAL_INT(1, ctx.call_count);
 }
 
