@@ -568,7 +568,11 @@ static void dwork_unschedule(pouch_work_delayable_t *dwork)
     if (0 != (dwork->flags & DWORK_DELAYED))
     {
         dwork->flags &= ~DWORK_DELAYED;
-        xTimerStop(dwork->timer, portMAX_DELAY);
+
+        if (TIMEPOINT_FOREVER != dwork->deadline)
+        {
+            xTimerStop(dwork->timer, portMAX_DELAY);
+        }
     }
 }
 
@@ -577,6 +581,14 @@ static int dwork_schedule(pouch_work_delayable_t *dwork, pouch_timeout_t delay)
     if (POUCH_NO_WAIT == delay)
     {
         return dwork_submit(dwork);
+    }
+
+    /* As in Zephyr, work delayed forever stays pending until rescheduled or cancelled */
+    if (POUCH_FOREVER == delay)
+    {
+        dwork->deadline = TIMEPOINT_FOREVER;
+        dwork->flags |= DWORK_DELAYED;
+        return 0;
     }
 
     TickType_t ticks = pouch_timeout_to_freertos_ticks(delay);

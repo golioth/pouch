@@ -171,6 +171,57 @@ void test_delayable_work_schedule_keeps_pending(void)
     pouch_work_cancel_delayable(&ctx.dwork);
 }
 
+void test_delayable_work_schedule_forever(void)
+{
+    static struct test_dwork_ctx ctx = {.call_count = 0};
+
+    pouch_work_delayable_init(&ctx.dwork, test_dwork_handler);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_FOREVER));
+    /* No timer may be armed; the timer task applies commands only when it runs */
+    vTaskDelay(pdMS_TO_TICKS(10));
+    TEST_ASSERT_FALSE(xTimerIsTimerActive(ctx.dwork.timer));
+
+    /* Still pending, so scheduling again does not change it */
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
+    vTaskDelay(pdMS_TO_TICKS(60));
+    TEST_ASSERT_EQUAL_INT(0, ctx.call_count);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_reschedule(&ctx.dwork, POUCH_MSEC(20)));
+    vTaskDelay(pdMS_TO_TICKS(60));
+    TEST_ASSERT_EQUAL_INT(1, ctx.call_count);
+}
+
+void test_delayable_work_reschedule_forever(void)
+{
+    static struct test_dwork_ctx ctx = {.call_count = 0};
+
+    pouch_work_delayable_init(&ctx.dwork, test_dwork_handler);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_reschedule(&ctx.dwork, POUCH_FOREVER));
+    /* No timer may be armed; the timer task applies commands only when it runs */
+    vTaskDelay(pdMS_TO_TICKS(10));
+    TEST_ASSERT_FALSE(xTimerIsTimerActive(ctx.dwork.timer));
+
+    vTaskDelay(pdMS_TO_TICKS(60));
+    TEST_ASSERT_EQUAL_INT(0, ctx.call_count);
+}
+
+void test_delayable_work_cancel_forever(void)
+{
+    static struct test_dwork_ctx ctx = {.call_count = 0};
+
+    pouch_work_delayable_init(&ctx.dwork, test_dwork_handler);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_FOREVER));
+    pouch_work_cancel_delayable(&ctx.dwork);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
+    vTaskDelay(pdMS_TO_TICKS(60));
+    TEST_ASSERT_EQUAL_INT(1, ctx.call_count);
+}
+
 static void test_dwork_slow_handler(pouch_work_delayable_t *dwork)
 {
     struct test_dwork_ctx *ctx = CONTAINER_OF(dwork, struct test_dwork_ctx, dwork);
@@ -220,6 +271,24 @@ void test_delayable_work_stale_expiry_after_cancel(void)
     TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
     vTaskDelay(pdMS_TO_TICKS(60));
     TEST_ASSERT_EQUAL_INT(1, ctx.call_count);
+}
+
+void test_delayable_work_stale_expiry_after_reschedule_forever(void)
+{
+    static struct test_dwork_ctx ctx = {.call_count = 0};
+
+    pouch_work_delayable_init(&ctx.dwork, test_dwork_handler);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_reschedule(&ctx.dwork, POUCH_FOREVER));
+    test_dwork_stale_expiry(&ctx);
+    TEST_ASSERT_EQUAL_INT(0, ctx.call_count);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
+    vTaskDelay(pdMS_TO_TICKS(60));
+    TEST_ASSERT_EQUAL_INT(0, ctx.call_count);
+
+    pouch_work_cancel_delayable(&ctx.dwork);
 }
 
 /* As in Zephyr, work whose delay has ended runs, and runs again after the new delay */
@@ -326,8 +395,12 @@ TEST_CASE("Delayable Work", "[pouch][dwork]")
     RUN_TEST(test_delayable_work_schedule_multiple);
     RUN_TEST(test_delayable_work_reinit);
     RUN_TEST(test_delayable_work_schedule_keeps_pending);
+    RUN_TEST(test_delayable_work_schedule_forever);
+    RUN_TEST(test_delayable_work_reschedule_forever);
+    RUN_TEST(test_delayable_work_cancel_forever);
     RUN_TEST(test_delayable_work_stale_expiry_after_reschedule);
     RUN_TEST(test_delayable_work_stale_expiry_after_cancel);
+    RUN_TEST(test_delayable_work_stale_expiry_after_reschedule_forever);
     RUN_TEST(test_delayable_work_reschedule_after_delay_ended);
     RUN_TEST(test_delayable_work_schedule_while_queued);
     RUN_TEST(test_delayable_work_schedule_after_delay_ended);

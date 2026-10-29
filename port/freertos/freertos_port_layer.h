@@ -148,7 +148,7 @@ typedef void (*pouch_work_delayable_handler_t)(pouch_work_delayable_t *dwork);
 
 struct pouch_freertos_work_delayable
 {
-    /* Tick count at which the delay ends; valid while the work is delayed */
+    /* Tick count at which the delay ends, UINT64_MAX if never; valid while delayed */
     uint64_t deadline;
     pouch_work_delayable_handler_t handler;
     TimerHandle_t timer;

@@ -769,7 +769,8 @@ void pouch_work_delayable_init(pouch_work_delayable_t *dwork,
  * scheduled, this function does nothing.
  *
  * @param dwork Pointer to the delayable work item
- * @param delay Delay before execution (use POUCH_NO_WAIT for immediate, POUCH_MSEC(ms) for timed)
+ * @param delay Delay before execution (use POUCH_NO_WAIT for immediate, POUCH_MSEC(ms) for timed,
+ *              POUCH_FOREVER to keep the work pending until it is rescheduled or cancelled)
  *
  * @return 0 on success, negative error code on failure
  */
@@ -782,7 +783,8 @@ int pouch_work_schedule(pouch_work_delayable_t *dwork, pouch_timeout_t delay);
  * Unlike pouch_work_schedule(), this always resets the timer even if work is already pending.
  *
  * @param dwork Pointer to the delayable work item
- * @param delay Delay before execution (use POUCH_NO_WAIT for immediate, POUCH_MSEC(ms) for timed)
+ * @param delay Delay before execution (use POUCH_NO_WAIT for immediate, POUCH_MSEC(ms) for timed,
+ *              POUCH_FOREVER to keep the work pending until it is rescheduled or cancelled)
  *
  * @return 0 on success, negative error code on failure
  */
