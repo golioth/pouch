@@ -71,6 +71,9 @@ static struct
     char url[128];
     bool pouch_request;
     bool opened;
+    bool content_type;
+    esp_err_t set_url_ret;
+    esp_err_t set_header_ret;
     esp_err_t open_ret;
     int open_write_len;
     esp_err_t cert_perform_ret;
@@ -166,11 +169,17 @@ void fake_pouch_downlink_finish(void)
 esp_http_client_handle_t fake_esp_http_client_init(const esp_http_client_config_t *config)
 {
     fake.config = *config;
+    fake.content_type = false;
     return FAKE_CLIENT;
 }
 
 esp_err_t fake_esp_http_client_set_url(esp_http_client_handle_t client, const char *url)
 {
+    if ((ESP_OK != fake.set_url_ret) && (NULL != strstr(url, "/.g/pouch")))
+    {
+        return fake.set_url_ret;
+    }
+
     strncpy(fake.url, url, sizeof(fake.url) - 1);
     fake.pouch_request = (NULL != strstr(url, "/.g/pouch"));
     return ESP_OK;
@@ -186,14 +195,34 @@ esp_err_t fake_esp_http_client_set_header(esp_http_client_handle_t client,
                                           const char *key,
                                           const char *value)
 {
+    if (ESP_OK != fake.set_header_ret)
+    {
+        return fake.set_header_ret;
+    }
+
+    if (0 == strcmp(key, "Content-Type"))
+    {
+        /* A NULL value deletes the header, and deleting an absent header fails */
+        if ((NULL == value) && !fake.content_type)
+        {
+            return ESP_ERR_NOT_FOUND;
+        }
+        fake.content_type = (NULL != value);
+    }
     return ESP_OK;
 }
 
+/* Like esp_http_client: without data, deletes Content-Type; with data, fails if it is unset */
 esp_err_t fake_esp_http_client_set_post_field(esp_http_client_handle_t client,
                                               const char *data,
                                               int len)
 {
-    return ESP_OK;
+    if (NULL == data)
+    {
+        return fake_esp_http_client_set_header(client, "Content-Type", NULL);
+    }
+
+    return fake.content_type ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t fake_esp_http_client_open(esp_http_client_handle_t client, int write_len)
@@ -443,6 +472,96 @@ void test_http_uplink_queue_timeout(void)
     TEST_ASSERT_EQUAL_INT(1, fake.uplink_finish_calls);
 }
 
+/* ---- esp_err_t results ---- */
+
+void test_http_open_error_fails_sync(void)
+{
+    reset(one_fill, 1);
+    fake.open_ret = ESP_ERR_HTTP_CONNECT;
+
+    TEST_ASSERT_LESS_THAN_INT(0, http_client_transport_sync());
+    TEST_ASSERT_EQUAL_size_t(0, fake.fill_pos);
+    TEST_ASSERT_EQUAL_INT(0, fake.pouch_perform_calls);
+    TEST_ASSERT_EQUAL_INT(1, fake.uplink_finish_calls);
+}
+
+void test_http_perform_error_fails_sync(void)
+{
+    reset(one_fill, 1);
+    fake.pouch_perform_ret = ESP_ERR_HTTP_INCOMPLETE_DATA;
+
+    TEST_ASSERT_LESS_THAN_INT(0, http_client_transport_sync());
+    TEST_ASSERT_EQUAL_INT(1, fake.uplink_finish_calls);
+}
+
+void test_http_cert_error_without_errno_fails_sync(void)
+{
+    reset(one_fill, 1);
+    fake.cert_perform_ret = ESP_FAIL;
+    fake.client_errno = 0;
+
+    TEST_ASSERT_LESS_THAN_INT(0, http_client_transport_sync());
+    TEST_ASSERT_EQUAL_size_t(0, fake.fill_pos);
+}
+
+void test_http_cert_error_without_transport_fails_sync(void)
+{
+    reset(one_fill, 1);
+    fake.cert_perform_ret = ESP_ERR_HTTP_INVALID_TRANSPORT;
+    fake.client_errno = -1;
+
+    TEST_ASSERT_EQUAL_INT(-EIO, http_client_transport_sync());
+    TEST_ASSERT_EQUAL_size_t(0, fake.fill_pos);
+}
+
+void test_http_set_url_error_fails_sync(void)
+{
+    reset(one_fill, 1);
+    fake.set_url_ret = ESP_ERR_NO_MEM;
+
+    TEST_ASSERT_LESS_THAN_INT(0, http_client_transport_sync());
+    TEST_ASSERT_EQUAL_size_t(0, fake.fill_pos);
+    TEST_ASSERT_EQUAL_INT(0, fake.pouch_perform_calls);
+}
+
+void test_http_set_header_error_fails_sync(void)
+{
+    reset(one_fill, 1);
+    fake.set_header_ret = ESP_ERR_NO_MEM;
+
+    TEST_ASSERT_LESS_THAN_INT(0, http_client_transport_sync());
+    TEST_ASSERT_EQUAL_size_t(0, fake.fill_pos);
+}
+
+static const struct fill_step two_syncs[] = {
+    {"AAAA", POUCH_NO_MORE_DATA},
+    {"BBBB", POUCH_NO_MORE_DATA},
+};
+
+void test_http_second_sync(void)
+{
+    reset(two_syncs, 2);
+
+    TEST_ASSERT_EQUAL_INT(0, http_client_transport_sync());
+    fake.sent_len = 0;
+
+    TEST_ASSERT_EQUAL_INT(0, http_client_transport_sync());
+    assert_body("BBBB");
+}
+
+void test_http_sync_after_failed_sync(void)
+{
+    reset(two_syncs, 2);
+    fake.pouch_perform_ret = ESP_ERR_HTTP_INCOMPLETE_DATA;
+
+    TEST_ASSERT_LESS_THAN_INT(0, http_client_transport_sync());
+    fake.pouch_perform_ret = ESP_OK;
+    fake.sent_len = 0;
+
+    TEST_ASSERT_EQUAL_INT(0, http_client_transport_sync());
+    assert_body("BBBB");
+}
+
 TEST_CASE("HTTP client", "[pouch][http]")
 {
     RUN_TEST(test_http_uplink_single_fill);
@@ -451,4 +570,12 @@ TEST_CASE("HTTP client", "[pouch][http]")
     RUN_TEST(test_http_uplink_empty_first_fills);
     RUN_TEST(test_http_uplink_empty_last_fill);
     RUN_TEST(test_http_uplink_queue_timeout);
+    RUN_TEST(test_http_open_error_fails_sync);
+    RUN_TEST(test_http_perform_error_fails_sync);
+    RUN_TEST(test_http_cert_error_without_errno_fails_sync);
+    RUN_TEST(test_http_cert_error_without_transport_fails_sync);
+    RUN_TEST(test_http_set_url_error_fails_sync);
+    RUN_TEST(test_http_set_header_error_fails_sync);
+    RUN_TEST(test_http_second_sync);
+    RUN_TEST(test_http_sync_after_failed_sync);
 }
