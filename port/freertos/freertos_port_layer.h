@@ -92,6 +92,10 @@ typedef struct freertos_sem pouch_sem_internal_t;
 
 TickType_t pouch_timeout_to_freertos_ticks(int32_t pouch_timeout);
 
+/* pouch_timepoint_get() and pouch_timepoint_timeout() for a given tick count */
+uint64_t pouch_freertos_timepoint_calc(uint64_t now, int32_t timeout);
+int32_t pouch_freertos_timepoint_timeout(uint64_t tp, uint64_t now);
+
 /*--------------------------------------------------
  * Work Queue
  *------------------------------------------------*/

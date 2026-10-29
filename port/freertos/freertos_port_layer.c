@@ -180,30 +180,63 @@ TickType_t pouch_timeout_to_freertos_ticks(int32_t pouch_timeout)
     return (TickType_t) ms_to_ticks(pouch_timeout);
 }
 
-pouch_timepoint_t pouch_timepoint_get(pouch_timeout_t timeout)
+/*
+ * Timepoints are 64-bit tick counts, timeouts are milliseconds. As in Zephyr, UINT64_MAX is the
+ * timepoint of POUCH_FOREVER and 0 the timepoint of POUCH_NO_WAIT.
+ */
+#define TIMEPOINT_FOREVER UINT64_MAX
+
+POUCH_STATIC_ASSERT(sizeof(TickType_t) == sizeof(uint32_t), "64-bit tick count needs 32-bit ticks");
+
+static uint64_t tick_count_64(void)
 {
-    if (timeout > 0)
+    TimeOut_t now;
+
+    /* Reads the tick count and its overflow count together */
+    vTaskSetTimeOutState(&now);
+
+    return ((uint64_t) (uint32_t) now.xOverflowCount << 32) | now.xTimeOnEntering;
+}
+
+uint64_t pouch_freertos_timepoint_calc(uint64_t now, int32_t timeout)
+{
+    if (timeout < 0)
     {
-        uint32_t now = xTaskGetTickCount();
-        return now + ms_to_ticks(timeout);
+        return TIMEPOINT_FOREVER;
     }
 
-    return timeout;
+    if (0 == timeout)
+    {
+        return 0;
+    }
+
+    return now + ms_to_ticks(timeout);
+}
+
+int32_t pouch_freertos_timepoint_timeout(uint64_t tp, uint64_t now)
+{
+    if (TIMEPOINT_FOREVER == tp)
+    {
+        return POUCH_FOREVER;
+    }
+
+    if (tp <= now)
+    {
+        return POUCH_NO_WAIT;
+    }
+
+    uint64_t ms = DIV_ROUND_UP((tp - now) * 1000, configTICK_RATE_HZ);
+    return (ms > INT32_MAX) ? INT32_MAX : (int32_t) ms;
+}
+
+pouch_timepoint_t pouch_timepoint_get(pouch_timeout_t timeout)
+{
+    return pouch_freertos_timepoint_calc(tick_count_64(), timeout);
 }
 
 pouch_timeout_t pouch_timepoint_timeout(pouch_timepoint_t tp)
 {
-    if (tp > 0)
-    {
-        uint32_t now = xTaskGetTickCount();
-        if (tp <= now)
-        {
-            return 0;
-        }
-
-        return DIV_ROUND_UP((uint64_t) (tp - now) * 1000, configTICK_RATE_HZ);
-    }
-    return tp;
+    return pouch_freertos_timepoint_timeout(tp, tick_count_64());
 }
 
 /*--------------------------------------------------
