@@ -347,6 +347,19 @@ static int get_data_from_pouch(uint8_t *buf, size_t *buf_len, bool *is_last)
     }
 }
 
+/* esp_http_client_write() returns 0 on timeout, even after writing part of the buffer */
+static int write_all(esp_http_client_handle_t client, const char *buf, int len)
+{
+    int ret = esp_http_client_write(client, buf, len);
+    if (ret == len)
+    {
+        return 0;
+    }
+
+    ESP_LOGE(TAG, "Wrote %d of %d bytes", ret, len);
+    return (0 == ret) ? -ETIMEDOUT : client_errno(client);
+}
+
 static int pouch_http_client_uplink_payload_send(struct sync_context *sync,
                                                  esp_http_client_handle_t client)
 {
@@ -357,7 +370,6 @@ static int pouch_http_client_uplink_payload_send(struct sync_context *sync,
     }
 
     int err = 0;
-    int ret;
     size_t pouch_data_len = sizeof(sync->scratch);
     size_t payload_size = 0;
     bool is_last = false;
@@ -386,39 +398,38 @@ static int pouch_http_client_uplink_payload_send(struct sync_context *sync,
             ESP_LOGE(TAG, "Failed to format chunk size");
             return -EINVAL;
         }
-        ret = esp_http_client_write(client, chunk_header, chunk_header_len);
-        if (0 > ret)
+        err = write_all(client, chunk_header, chunk_header_len);
+        if (0 != err)
         {
-            ESP_LOGE(TAG, "Failed to send chunk header: %d", ret);
-
-            return -(esp_http_client_get_errno(client));
+            ESP_LOGE(TAG, "Failed to send chunk header: %d", err);
+            return err;
         }
 
-        ret = esp_http_client_write(client, (char *) sync->scratch, pouch_data_len);
-        if (0 > ret)
+        err = write_all(client, (char *) sync->scratch, pouch_data_len);
+        if (0 != err)
         {
-            ESP_LOGE(TAG, "Failed to send data: %d", ret);
-            return -(esp_http_client_get_errno(client));
+            ESP_LOGE(TAG, "Failed to send data: %d", err);
+            return err;
         }
-        payload_size += ret;
+        payload_size += pouch_data_len;
 
         /* Write CRLF to complete chunk */
-        ret = esp_http_client_write(client, "\r\n", 2);
-        if (0 > ret)
+        err = write_all(client, "\r\n", 2);
+        if (0 != err)
         {
-            ESP_LOGE(TAG, "Failed to send chunk footer: %d", ret);
-            return -(esp_http_client_get_errno(client));
+            ESP_LOGE(TAG, "Failed to send chunk footer: %d", err);
+            return err;
         }
     }
 
     ESP_LOGD(TAG, "Uplink chunks sent: %zu bytes", payload_size);
 
     /* Write 0 block to finish chunk post */
-    ret = esp_http_client_write(client, "0\r\n\r\n", 5);
-    if (0 > ret)
+    err = write_all(client, "0\r\n\r\n", 5);
+    if (0 != err)
     {
-        ESP_LOGE(TAG, "Failed to finish chunk post: %d", ret);
-        return -(esp_http_client_get_errno(client));
+        ESP_LOGE(TAG, "Failed to finish chunk post: %d", err);
+        return err;
     }
 
     return 0;
