@@ -16,6 +16,14 @@ void test_timepoint(void)
     TEST_ASSERT_TRUE(pouch_timepoint_timeout(timepoint) > 0);
 }
 
+void test_timepoint_timeout_in_msec(void)
+{
+    pouch_timepoint_t timepoint = pouch_timepoint_get(POUCH_SECONDS(1));
+    pouch_timeout_t remaining = pouch_timepoint_timeout(timepoint);
+
+    TEST_ASSERT_INT32_WITHIN(100, POUCH_MSEC(950), remaining);
+}
+
 void test_timeout_to_ticks_sentinels(void)
 {
     TEST_ASSERT_EQUAL_UINT32(0, pouch_timeout_to_freertos_ticks(POUCH_NO_WAIT));
@@ -39,6 +47,7 @@ void test_timeout_to_ticks_long(void)
 TEST_CASE("Time", "[pouch][time]")
 {
     RUN_TEST(test_timepoint);
+    RUN_TEST(test_timepoint_timeout_in_msec);
     RUN_TEST(test_timeout_to_ticks_sentinels);
     RUN_TEST(test_timeout_to_ticks_rounds_up);
     RUN_TEST(test_timeout_to_ticks_long);

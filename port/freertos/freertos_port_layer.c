@@ -185,7 +185,7 @@ pouch_timepoint_t pouch_timepoint_get(pouch_timeout_t timeout)
     if (timeout > 0)
     {
         uint32_t now = xTaskGetTickCount();
-        return now + pdMS_TO_TICKS(timeout);
+        return now + ms_to_ticks(timeout);
     }
 
     return timeout;
@@ -201,7 +201,7 @@ pouch_timeout_t pouch_timepoint_timeout(pouch_timepoint_t tp)
             return 0;
         }
 
-        return tp - now;
+        return DIV_ROUND_UP((uint64_t) (tp - now) * 1000, configTICK_RATE_HZ);
     }
     return tp;
 }
