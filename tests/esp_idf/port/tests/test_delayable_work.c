@@ -139,11 +139,28 @@ void test_delayable_work_reinit(void)
     TEST_ASSERT_EQUAL_INT(2, ctx.call_count);
 }
 
+void test_delayable_work_schedule_long(void)
+{
+    static struct test_dwork_ctx ctx = {.call_count = 0};
+
+    pouch_work_delayable_init(&ctx.dwork, test_dwork_handler);
+
+    /* About 12 hours: ms * Hz does not fit in 32 bits at 100 Hz and above */
+    int ret = pouch_work_schedule(&ctx.dwork, POUCH_MSEC(42949673));
+    TEST_ASSERT_EQUAL_INT(0, ret);
+
+    vTaskDelay(pdMS_TO_TICKS(100));
+    TEST_ASSERT_EQUAL_INT(0, ctx.call_count);
+
+    pouch_work_cancel_delayable(&ctx.dwork);
+}
+
 TEST_CASE("Delayable Work", "[pouch][dwork]")
 {
     RUN_TEST(test_delayable_work_init);
     RUN_TEST(test_delayable_work_schedule_no_wait);
     RUN_TEST(test_delayable_work_schedule_delayed);
+    RUN_TEST(test_delayable_work_schedule_long);
     RUN_TEST(test_delayable_work_reschedule);
     RUN_TEST(test_delayable_work_cancel);
     RUN_TEST(test_delayable_work_schedule_multiple);

@@ -159,11 +159,17 @@ void pouch_put_be16(uint16_t val, uint8_t dst[2])
  * Time
  *------------------------------------------------*/
 
-int32_t pouch_timeout_to_freertos_ticks(int32_t pouch_timeout)
+/* Rounded up, so that any non-zero time is at least one tick */
+static uint64_t ms_to_ticks(int32_t ms)
 {
-    if (pouch_timeout > 0)
+    return DIV_ROUND_UP((uint64_t) ms * configTICK_RATE_HZ, 1000);
+}
+
+TickType_t pouch_timeout_to_freertos_ticks(int32_t pouch_timeout)
+{
+    if (pouch_timeout < 0)
     {
-        return pdMS_TO_TICKS(pouch_timeout);
+        return portMAX_DELAY;
     }
 
     if (0 == pouch_timeout)
@@ -171,7 +177,7 @@ int32_t pouch_timeout_to_freertos_ticks(int32_t pouch_timeout)
         return 0;
     }
 
-    return portMAX_DELAY;
+    return (TickType_t) ms_to_ticks(pouch_timeout);
 }
 
 pouch_timepoint_t pouch_timepoint_get(pouch_timeout_t timeout)
@@ -574,11 +580,7 @@ static int do_work_schedule(pouch_work_delayable_t *dwork, pouch_timeout_t delay
         return 0;
     }
 
-    TickType_t ticks = pdMS_TO_TICKS(delay);
-    if (ticks == 0)
-    {
-        ticks = 1; /* Minimum 1 tick */
-    }
+    TickType_t ticks = pouch_timeout_to_freertos_ticks(delay);
 
     xTimerChangePeriod(dwork->timer, ticks, portMAX_DELAY);
     xTimerStart(dwork->timer, portMAX_DELAY);

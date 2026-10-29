@@ -90,7 +90,7 @@ typedef struct freertos_sem pouch_sem_internal_t;
  * Time
  *------------------------------------------------*/
 
-int32_t pouch_timeout_to_freertos_ticks(int32_t pouch_timeout);
+TickType_t pouch_timeout_to_freertos_ticks(int32_t pouch_timeout);
 
 /*--------------------------------------------------
  * Work Queue
