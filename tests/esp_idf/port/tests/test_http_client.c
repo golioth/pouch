@@ -84,6 +84,10 @@ static struct
     int client_errno;
     int pouch_perform_calls;
 
+    int write_calls;
+    int write_fail_at;
+    int write_fail_ret;
+
     char sent[2048];
     size_t sent_len;
 } fake;
@@ -269,13 +273,17 @@ int fake_esp_http_client_write(esp_http_client_handle_t client, const char *buff
         return ESP_FAIL;
     }
 
-    if (fake.sent_len + len > sizeof(fake.sent))
+    fake.write_calls++;
+    /* The failing write sends half of the buffer before it fails */
+    int copy = (fake.write_calls == fake.write_fail_at) ? len / 2 : len;
+
+    if (fake.sent_len + copy > sizeof(fake.sent))
     {
         abort();
     }
-    memcpy(fake.sent + fake.sent_len, buffer, len);
-    fake.sent_len += len;
-    return len;
+    memcpy(fake.sent + fake.sent_len, buffer, copy);
+    fake.sent_len += copy;
+    return (fake.write_calls == fake.write_fail_at) ? fake.write_fail_ret : len;
 }
 
 static void dispatch(esp_http_client_event_id_t id, const char *data)
@@ -625,6 +633,44 @@ void test_http_sync_after_failed_sync(void)
     sync_again_and_assert_body("BBBB");
 }
 
+/* ---- writes ---- */
+
+/* Writes for one_fill: chunk header, chunk data, chunk CRLF, last-chunk */
+#define ONE_FILL_DATA_WRITE 2
+#define ONE_FILL_LAST_CHUNK_WRITE 4
+
+static int sync_with_failed_write(int fail_at, int fail_ret)
+{
+    reset(one_fill, 1);
+    fake.write_fail_at = fail_at;
+    fake.write_fail_ret = fail_ret;
+
+    int result = http_client_transport_sync();
+
+    TEST_ASSERT_LESS_THAN_INT(0, result);
+    TEST_ASSERT_EQUAL_INT(0, fake.pouch_perform_calls);
+    TEST_ASSERT_EQUAL_INT(1, fake.uplink_finish_calls);
+    return result;
+}
+
+void test_http_write_timeout_fails_sync(void)
+{
+    TEST_ASSERT_EQUAL_INT(-ETIMEDOUT, sync_with_failed_write(ONE_FILL_DATA_WRITE, 0));
+    assert_body_unterminated();
+}
+
+void test_http_write_error_fails_sync(void)
+{
+    sync_with_failed_write(ONE_FILL_DATA_WRITE, ESP_FAIL);
+    assert_body_unterminated();
+}
+
+void test_http_last_chunk_write_timeout_fails_sync(void)
+{
+    TEST_ASSERT_EQUAL_INT(-ETIMEDOUT, sync_with_failed_write(ONE_FILL_LAST_CHUNK_WRITE, 0));
+    assert_body_unterminated();
+}
+
 TEST_CASE("HTTP client", "[pouch][http]")
 {
     RUN_TEST(test_http_uplink_single_fill);
@@ -642,4 +688,7 @@ TEST_CASE("HTTP client", "[pouch][http]")
     RUN_TEST(test_http_requests);
     RUN_TEST(test_http_second_sync);
     RUN_TEST(test_http_sync_after_failed_sync);
+    RUN_TEST(test_http_write_timeout_fails_sync);
+    RUN_TEST(test_http_write_error_fails_sync);
+    RUN_TEST(test_http_last_chunk_write_timeout_fails_sync);
 }
