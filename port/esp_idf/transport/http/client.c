@@ -83,6 +83,68 @@ static int set_url(struct sync_context *sync, const char *path)
     return 0;
 }
 
+/* Without post_data, a POST has no body set; it can be streamed after esp_http_client_open() */
+static int init_request(struct sync_context *sync,
+                        const char *path,
+                        esp_http_client_method_t method,
+                        const char *post_data,
+                        int post_len)
+{
+    int err = set_url(sync, path);
+    if (0 != err)
+    {
+        return err;
+    }
+
+    esp_err_t ret = esp_http_client_set_url(sync->client, (char *) sync->url_buf);
+    if (ESP_OK != ret)
+    {
+        goto setup_failed;
+    }
+
+    ret = esp_http_client_set_method(sync->client, method);
+    if (ESP_OK != ret)
+    {
+        goto setup_failed;
+    }
+
+    if (HTTP_METHOD_POST != method)
+    {
+        return 0;
+    }
+
+    if (NULL == post_data)
+    {
+        /* Clearing the body deletes Content-Type, and returns ESP_ERR_NOT_FOUND if it is unset */
+        ret = esp_http_client_set_post_field(sync->client, NULL, 0);
+        if ((ESP_OK != ret) && (ESP_ERR_NOT_FOUND != ret))
+        {
+            goto setup_failed;
+        }
+
+        return 0;
+    }
+
+    /* esp_http_client_set_post_field() with a body fails unless Content-Type is set */
+    ret = esp_http_client_set_header(sync->client, "Content-Type", "application/octet-stream");
+    if (ESP_OK != ret)
+    {
+        goto setup_failed;
+    }
+
+    ret = esp_http_client_set_post_field(sync->client, post_data, post_len);
+    if (ESP_OK != ret)
+    {
+        goto setup_failed;
+    }
+
+    return 0;
+
+setup_failed:
+    ESP_LOGE(TAG, "Failed to set up request: %s", esp_err_to_name(ret));
+    return (ESP_ERR_NO_MEM == ret) ? -ENOMEM : -EINVAL;
+}
+
 static esp_err_t pouch_server_cert_response_callback(esp_http_client_event_t *evt)
 {
     if (NULL == evt->user_data)
@@ -114,6 +176,14 @@ static esp_err_t pouch_server_cert_response_callback(esp_http_client_event_t *ev
     return ESP_OK;
 }
 
+/* Negative errno for a failed request. esp_http_client_get_errno() is 0 for errors other than
+ * socket errors, and -1 when the client has no transport yet */
+static int client_errno(esp_http_client_handle_t client)
+{
+    int err = esp_http_client_get_errno(client);
+    return (0 < err) ? -err : -EIO;
+}
+
 static int fetch_server_cert(struct sync_context *sync)
 {
     if (true == pouch_atomic_test_bit(sync->flags, SERVER_CERT_DOWNLOADED_BIT))
@@ -124,22 +194,17 @@ static int fetch_server_cert(struct sync_context *sync)
     sync->server_cert.pos = 0;
     sync->event_cb = pouch_server_cert_response_callback;
 
-    int err = set_url(sync, HTTP_PATH_SERVER_CERT);
+    int err = init_request(sync, HTTP_PATH_SERVER_CERT, HTTP_METHOD_GET, NULL, 0);
     if (0 != err)
     {
         return err;
     }
 
-    esp_http_client_set_url(sync->client, (char *) sync->url_buf);
-    esp_http_client_set_method(sync->client, HTTP_METHOD_GET);
-
-    err = esp_http_client_perform(sync->client);
-
-    if (err != ESP_OK)
+    esp_err_t ret = esp_http_client_perform(sync->client);
+    if (ESP_OK != ret)
     {
-        ESP_LOGE(TAG, "Error performing http request %s", esp_err_to_name(err));
-        err = -(esp_http_client_get_errno(sync->client));
-        return err;
+        ESP_LOGE(TAG, "Error performing http request %s", esp_err_to_name(ret));
+        return client_errno(sync->client);
     }
 
     int status_code = esp_http_client_get_status_code(sync->client);
@@ -196,24 +261,21 @@ static int upload_pouch_cert(struct sync_context *sync)
     sync->server_cert.pos = 0;
     sync->event_cb = pouch_device_cert_response_callback;
 
-    int err = set_url(sync, HTTP_PATH_DEVICE_CERT);
+    int err = init_request(sync,
+                           HTTP_PATH_DEVICE_CERT,
+                           HTTP_METHOD_POST,
+                           (const char *) device_cert.buffer,
+                           device_cert.size);
     if (0 != err)
     {
         return err;
     }
 
-    esp_http_client_set_url(sync->client, (char *) sync->url_buf);
-    esp_http_client_set_method(sync->client, HTTP_METHOD_POST);
-    esp_http_client_set_header(sync->client, "Content-Type", "application/octet-stream");
-    esp_http_client_set_post_field(sync->client, (char *) device_cert.buffer, device_cert.size);
-
-    err = esp_http_client_perform(sync->client);
-
-    if (err != ESP_OK)
+    esp_err_t ret = esp_http_client_perform(sync->client);
+    if (ESP_OK != ret)
     {
-        ESP_LOGE(TAG, "Error performing http request %s", esp_err_to_name(err));
-        err = -(esp_http_client_get_errno(sync->client));
-        return err;
+        ESP_LOGE(TAG, "Error performing http request %s", esp_err_to_name(ret));
+        return client_errno(sync->client);
     }
 
     int status_code = esp_http_client_get_status_code(sync->client);
@@ -344,7 +406,7 @@ static int pouch_http_client_uplink_payload_send(struct sync_context *sync,
         if (0 > chunk_header_len)
         {
             ESP_LOGE(TAG, "Failed to format chunk size");
-            return ESP_ERR_INVALID_SIZE;
+            return -EINVAL;
         }
         ret = esp_http_client_write(client, chunk_header, chunk_header_len);
         if (0 > ret)
@@ -403,35 +465,32 @@ static int send_pouch_uplink(struct sync_context *sync)
     sync->downlink_pos = 0;
     sync->event_cb = pouch_uplink_response_callback;
 
-    err = set_url(sync, HTTP_PATH_POUCH);
+    err = init_request(sync, HTTP_PATH_POUCH, HTTP_METHOD_POST, NULL, 0);
     if (0 != err)
     {
         goto finish_and_return;
     }
 
-    esp_http_client_set_url(sync->client, (char *) sync->url_buf);
-    esp_http_client_set_method(sync->client, HTTP_METHOD_POST);
-    esp_http_client_set_header(sync->client, "Content-Type", "application/octet-stream");
-    esp_http_client_set_post_field(sync->client, NULL, 0);
-
-    err = esp_http_client_open(sync->client, -1);
-    if (0 > err)
+    esp_err_t ret = esp_http_client_open(sync->client, -1);
+    if (ESP_OK != ret)
     {
-        ESP_LOGE(TAG, "Failed to open uplink: %d", err);
+        ESP_LOGE(TAG, "Failed to open uplink: %s", esp_err_to_name(ret));
+        err = client_errno(sync->client);
         goto finish_and_return;
     }
 
     err = pouch_http_client_uplink_payload_send(sync, sync->client);
-    if (0 > err)
+    if (0 != err)
     {
         ESP_LOGE(TAG, "Failed to send payload: %d", err);
         goto finish_and_return;
     }
 
-    err = esp_http_client_perform(sync->client);
-    if (0 > err)
+    ret = esp_http_client_perform(sync->client);
+    if (ESP_OK != ret)
     {
-        ESP_LOGE(TAG, "Failed to perform downlink: %d", err);
+        ESP_LOGE(TAG, "Failed to perform downlink: %s", esp_err_to_name(ret));
+        err = client_errno(sync->client);
         goto finish_and_return;
     }
 
