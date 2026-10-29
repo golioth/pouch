@@ -27,8 +27,6 @@
 #define HTTP_PATH_SERVER_CERT "/.g/server-cert"
 #define HTTP_PATH_DEVICE_CERT "/.g/device-cert"
 
-#define POUCH_FILL_COUNT_LIMIT 100
-
 struct get_server_cert_context
 {
     uint8_t cert_buf[CONFIG_POUCH_HTTP_SERVER_CRT_MAX_SIZE];
@@ -279,6 +277,36 @@ esp_err_t pouch_uplink_response_callback(esp_http_client_event_t *evt)
     }
 }
 
+/* On entry *buf_len is the buffer size. On success, *buf_len > 0 or *is_last is set */
+static int get_data_from_pouch(uint8_t *buf, size_t *buf_len, bool *is_last)
+{
+    const size_t buf_size = *buf_len;
+
+    while (true)
+    {
+        *buf_len = buf_size;
+        enum pouch_result res = pouch_uplink_fill(buf, buf_len);
+        if (POUCH_ERROR == res)
+        {
+            ESP_LOGE(TAG, "Error getting pouch data: %d", res);
+            return -EINVAL;
+        }
+
+        if ((0 != *buf_len) || (POUCH_NO_MORE_DATA == res))
+        {
+            *is_last = (POUCH_NO_MORE_DATA == res);
+            return 0;
+        }
+
+        int err = pouch_wait_for_queue(POUCH_MSEC(100));
+        if (0 != err)
+        {
+            ESP_LOGE(TAG, "Failed to receive uplink blocks: %d", err);
+            return err;
+        }
+    }
+}
+
 static int pouch_http_client_uplink_payload_send(struct sync_context *sync,
                                                  esp_http_client_handle_t client)
 {
@@ -292,17 +320,22 @@ static int pouch_http_client_uplink_payload_send(struct sync_context *sync,
     int ret;
     size_t pouch_data_len = sizeof(sync->scratch);
     size_t payload_size = 0;
-    enum pouch_result res = POUCH_ERROR;
+    bool is_last = false;
     char chunk_header[16];
 
-    do
+    while (false == is_last)
     {
         pouch_data_len = sizeof(sync->scratch);
-        res = pouch_uplink_fill(sync->scratch, &pouch_data_len);
-        if (POUCH_ERROR == res)
+        err = get_data_from_pouch(sync->scratch, &pouch_data_len, &is_last);
+        if (0 != err)
         {
-            ESP_LOGE(TAG, "Error getting pouch data: %d", err);
-            return -EINVAL;
+            return err;
+        }
+
+        /* A zero-size chunk is the last-chunk and ends the body (RFC 9112 7.1) */
+        if (0 == pouch_data_len)
+        {
+            break;
         }
 
         /* Write HEX_CHUNK_SIZE + CRLF to start chunk */
@@ -336,8 +369,7 @@ static int pouch_http_client_uplink_payload_send(struct sync_context *sync,
             ESP_LOGE(TAG, "Failed to send chunk footer: %d", ret);
             return -(esp_http_client_get_errno(client));
         }
-
-    } while (POUCH_MORE_DATA == res);
+    }
 
     ESP_LOGD(TAG, "Uplink chunks sent: %zu bytes", payload_size);
 
