@@ -100,7 +100,7 @@ int32_t pouch_freertos_timepoint_timeout(uint64_t tp, uint64_t now);
  * Work Queue
  *------------------------------------------------*/
 
-/* Flag bits used for both work queue and delayable work queues */
+/* Flag bits of a work item */
 enum pouch_freertos_work_flag
 {
     POUCH_FREERTOS_WORK_FLAG_QUEUED,
@@ -148,8 +148,10 @@ typedef void (*pouch_work_delayable_handler_t)(pouch_work_delayable_t *dwork);
 
 struct pouch_freertos_work_delayable
 {
+    /* Tick count at which the delay ends; valid while the work is delayed */
+    uint64_t deadline;
     pouch_work_delayable_handler_t handler;
     TimerHandle_t timer;
     StaticTimer_t timer_buf;
-    POUCH_ATOMIC_DEFINE(flags, POUCH_FREERTOS_WORK_FLAG_COUNT);
+    uint32_t flags;
 };

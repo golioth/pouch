@@ -502,20 +502,120 @@ static StaticQueue_t dwork_queue_buf;
 static uint8_t
     dwork_queue_storage[CONFIG_POUCH_DELAYABLE_WORK_Q_SIZE * sizeof(pouch_work_delayable_t *)];
 
+/*
+ * Guards the flags and the deadline of every delayable work item. It is held while timer commands
+ * are sent, so they reach the timer task in the order of the state changes.
+ */
+static SemaphoreHandle_t dwork_mutex;
+static StaticSemaphore_t dwork_mutex_buf;
+
+/* Waiting in dwork_queue to run */
+#define DWORK_QUEUED BIT(0)
+/* Waiting for its delay to end */
+#define DWORK_DELAYED BIT(1)
+
+static void dwork_lock(void)
+{
+    xSemaphoreTake(dwork_mutex, portMAX_DELAY);
+}
+
+static void dwork_unlock(void)
+{
+    xSemaphoreGive(dwork_mutex);
+}
+
+/* The functions below are called with dwork_mutex held */
+
+static bool dwork_delay_ended(const pouch_work_delayable_t *dwork)
+{
+    return (0 != (dwork->flags & DWORK_DELAYED)) && (tick_count_64() >= dwork->deadline);
+}
+
+static int dwork_submit(pouch_work_delayable_t *dwork)
+{
+    if (0 != (dwork->flags & DWORK_QUEUED))
+    {
+        return 0;
+    }
+
+    if (xQueueSend(dwork_queue, &dwork, 0) != pdTRUE)
+    {
+        return -ENOMEM;
+    }
+
+    dwork->flags |= DWORK_QUEUED;
+    return 0;
+}
+
+/* Work whose delay has ended is queued, even if the timer task has yet to report the expiry */
+static void dwork_expire(pouch_work_delayable_t *dwork)
+{
+    if (dwork_delay_ended(dwork) && (0 == dwork_submit(dwork)))
+    {
+        dwork->flags &= ~DWORK_DELAYED;
+    }
+}
+
+static void dwork_unschedule(pouch_work_delayable_t *dwork)
+{
+    if (0 != (dwork->flags & DWORK_DELAYED))
+    {
+        dwork->flags &= ~DWORK_DELAYED;
+        xTimerStop(dwork->timer, portMAX_DELAY);
+    }
+}
+
+static int dwork_schedule(pouch_work_delayable_t *dwork, pouch_timeout_t delay)
+{
+    if (POUCH_NO_WAIT == delay)
+    {
+        return dwork_submit(dwork);
+    }
+
+    TickType_t ticks = pouch_timeout_to_freertos_ticks(delay);
+
+    /* Taken before the timer is started, so the timer never expires before the deadline */
+    dwork->deadline = tick_count_64() + ticks;
+    dwork->flags |= DWORK_DELAYED;
+
+    xTimerChangePeriod(dwork->timer, ticks, portMAX_DELAY);
+    xTimerStart(dwork->timer, portMAX_DELAY);
+    return 0;
+}
+
 static void dwork_task_fn(void *param)
 {
     pouch_work_delayable_t *dwork;
 
     while (true)
     {
-        if (pdTRUE == xQueueReceive(dwork_queue, &dwork, portMAX_DELAY))
+        if ((pdTRUE == xQueueReceive(dwork_queue, &dwork, portMAX_DELAY)) && (NULL != dwork))
         {
-            if ((NULL != dwork) && (NULL != dwork->handler))
+            bool run = false;
+
+            dwork_lock();
+
+            /* An entry is only a hint: the timer may have been stopped or restarted since it
+             * expired, or the work cancelled */
+            pouch_work_delayable_handler_t handler = dwork->handler;
+
+            if (0 != (dwork->flags & DWORK_QUEUED))
             {
-                if (pouch_atomic_test_and_clear_bit(dwork->flags, POUCH_FREERTOS_WORK_FLAG_QUEUED))
-                {
-                    dwork->handler(dwork);
-                }
+                dwork->flags &= ~DWORK_QUEUED;
+                run = true;
+            }
+
+            if (dwork_delay_ended(dwork))
+            {
+                dwork->flags &= ~DWORK_DELAYED;
+                run = true;
+            }
+
+            dwork_unlock();
+
+            if (run && (NULL != handler))
+            {
+                handler(dwork);
             }
         }
     }
@@ -527,6 +627,9 @@ static void dwork_queue_init(void)
     {
         return;
     }
+
+    dwork_mutex = xSemaphoreCreateMutexStatic(&dwork_mutex_buf);
+    configASSERT(NULL != dwork_mutex);
 
     dwork_queue = xQueueCreateStatic(CONFIG_POUCH_DELAYABLE_WORK_Q_SIZE,
                                      sizeof(pouch_work_delayable_t *),
@@ -545,32 +648,25 @@ static void dwork_queue_init(void)
     configASSERT(NULL != dwork_task_handle);
 }
 
+/* Runs in the timer task, which must not block on dwork_mutex, so the work thread checks the
+ * expiry against the state of the work */
 static void delayable_work_timer_cb(TimerHandle_t timer)
 {
     pouch_work_delayable_t *dwork = (pouch_work_delayable_t *) pvTimerGetTimerID(timer);
 
-    if (NULL != dwork)
+    if (xQueueSend(dwork_queue, &dwork, 0) != pdTRUE)
     {
-        if (true == pouch_atomic_test_and_set_bit(dwork->flags, POUCH_FREERTOS_WORK_FLAG_QUEUED))
-        {
-            /* Already queued, do nothing */
-            return;
-        }
-
-        if (xQueueSend(dwork_queue, &dwork, 0) != pdTRUE)
-        {
-            POUCH_LOG_ERR("Delayable work queue full; scheduled work dropped");
-
-            /* Queue is full — clear the queued flag that we just set in the check above so future
-             * submissions can try again. */
-            pouch_atomic_clear_bit(dwork->flags, POUCH_FREERTOS_WORK_FLAG_QUEUED);
-        }
+        POUCH_LOG_ERR("Delayable work queue full; work stays delayed until scheduled again");
     }
 }
 
 void pouch_work_delayable_init(pouch_work_delayable_t *dwork,
                                pouch_work_delayable_handler_t handler)
 {
+    dwork_queue_init();
+
+    dwork_lock();
+
     if (dwork->timer != NULL)
     {
         /* Already initialized, stop and reuse it */
@@ -588,69 +684,50 @@ void pouch_work_delayable_init(pouch_work_delayable_t *dwork,
     }
 
     dwork->handler = handler;
-    pouch_atomic_clear(dwork->flags);
+    dwork->flags = 0;
 
-    dwork_queue_init();
-}
-
-static int do_work_schedule(pouch_work_delayable_t *dwork, pouch_timeout_t delay)
-{
-    if (POUCH_NO_WAIT == delay)
-    {
-        /* Submit to work queue for immediate processing; if already queued, do nothing. This
-         * matches Zephyr k_work_submit_to_queue() behavior
-         */
-        if (true == pouch_atomic_test_and_set_bit(dwork->flags, POUCH_FREERTOS_WORK_FLAG_QUEUED))
-        {
-            return 0;
-        }
-
-        if (xQueueSend(dwork_queue, &dwork, 0) != pdTRUE)
-        {
-            pouch_atomic_clear_bit(dwork->flags, POUCH_FREERTOS_WORK_FLAG_QUEUED);
-            return -ENOMEM;
-        }
-
-        return 0;
-    }
-
-    TickType_t ticks = pouch_timeout_to_freertos_ticks(delay);
-
-    xTimerChangePeriod(dwork->timer, ticks, portMAX_DELAY);
-    xTimerStart(dwork->timer, portMAX_DELAY);
-    return 0;
+    dwork_unlock();
 }
 
 int pouch_work_schedule(pouch_work_delayable_t *dwork, pouch_timeout_t delay)
 {
-    if (xTimerIsTimerActive(dwork->timer))
+    int ret = 0;
+
+    dwork_lock();
+    dwork_expire(dwork);
+
+    /* Already delayed work is left alone */
+    if (0 == (dwork->flags & DWORK_DELAYED))
     {
-        /* Already scheduled, do nothing */
-        return 0;
+        ret = dwork_schedule(dwork, delay);
     }
 
-    return do_work_schedule(dwork, delay);
+    dwork_unlock();
+    return ret;
 }
 
 int pouch_work_reschedule(pouch_work_delayable_t *dwork, pouch_timeout_t delay)
 {
-    if (xTimerIsTimerActive(dwork->timer))
-    {
-        xTimerStop(dwork->timer, portMAX_DELAY);
-    }
-    return do_work_schedule(dwork, delay);
+    dwork_lock();
+    dwork_expire(dwork);
+    dwork_unschedule(dwork);
+
+    int ret = dwork_schedule(dwork, delay);
+
+    dwork_unlock();
+    return ret;
 }
 
 /*
- * If the timer has already fired and the work item is sitting in the queue awaiting execution, the
- * worker will dequeue it (by checking for a cleared QUEUED flag), and return. However, the worker
- * still dereferences dwork before it reaches the flag test, so the caller must not free dwork until
- * the worker has drained the queued entry.
+ * The work thread may still read dwork for an entry left in dwork_queue, and the timer task for a
+ * stop or an expiry it has yet to handle, so dwork must stay allocated after it is cancelled.
  */
 void pouch_work_cancel_delayable(pouch_work_delayable_t *dwork)
 {
-    xTimerStop(dwork->timer, portMAX_DELAY);
-    pouch_atomic_clear_bit(dwork->flags, POUCH_FREERTOS_WORK_FLAG_QUEUED);
+    dwork_lock();
+    dwork_unschedule(dwork);
+    dwork->flags = 0;
+    dwork_unlock();
 }
 
 #endif /* CONFIG_POUCH_DELAYABLE_WORK */

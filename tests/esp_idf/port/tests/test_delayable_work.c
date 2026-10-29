@@ -8,6 +8,7 @@
 #include "pouch/port.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/timers.h>
 
 struct test_dwork_ctx
 {
@@ -155,6 +156,94 @@ void test_delayable_work_schedule_long(void)
     pouch_work_cancel_delayable(&ctx.dwork);
 }
 
+void test_delayable_work_schedule_keeps_pending(void)
+{
+    static struct test_dwork_ctx ctx = {.call_count = 0};
+
+    pouch_work_delayable_init(&ctx.dwork, test_dwork_handler);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(500)));
+
+    vTaskDelay(pdMS_TO_TICKS(100));
+    TEST_ASSERT_EQUAL_INT(1, ctx.call_count);
+
+    pouch_work_cancel_delayable(&ctx.dwork);
+}
+
+static void test_dwork_slow_handler(pouch_work_delayable_t *dwork)
+{
+    struct test_dwork_ctx *ctx = CONTAINER_OF(dwork, struct test_dwork_ctx, dwork);
+    ctx->call_count++;
+    vTaskDelay(pdMS_TO_TICKS(100));
+}
+
+/* Fires the timer now, like a late expiry; the delay it was armed with is lost */
+static void test_dwork_stale_expiry(struct test_dwork_ctx *ctx)
+{
+    TEST_ASSERT_EQUAL(pdPASS, xTimerChangePeriod(ctx->dwork.timer, 1, portMAX_DELAY));
+    vTaskDelay(pdMS_TO_TICKS(30));
+}
+
+void test_delayable_work_stale_expiry_after_reschedule(void)
+{
+    static struct test_dwork_ctx ctx = {.call_count = 0};
+
+    pouch_work_delayable_init(&ctx.dwork, test_dwork_handler);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_reschedule(&ctx.dwork, POUCH_SECONDS(10)));
+    test_dwork_stale_expiry(&ctx);
+    TEST_ASSERT_EQUAL_INT(0, ctx.call_count);
+
+    /* Still pending, so scheduling again does not change it */
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
+    vTaskDelay(pdMS_TO_TICKS(100));
+    TEST_ASSERT_EQUAL_INT(0, ctx.call_count);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_reschedule(&ctx.dwork, POUCH_MSEC(20)));
+    vTaskDelay(pdMS_TO_TICKS(60));
+    TEST_ASSERT_EQUAL_INT(1, ctx.call_count);
+}
+
+void test_delayable_work_stale_expiry_after_cancel(void)
+{
+    static struct test_dwork_ctx ctx = {.call_count = 0};
+
+    pouch_work_delayable_init(&ctx.dwork, test_dwork_handler);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
+    pouch_work_cancel_delayable(&ctx.dwork);
+    test_dwork_stale_expiry(&ctx);
+    TEST_ASSERT_EQUAL_INT(0, ctx.call_count);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
+    vTaskDelay(pdMS_TO_TICKS(60));
+    TEST_ASSERT_EQUAL_INT(1, ctx.call_count);
+}
+
+/* As in Zephyr, work whose delay has ended runs, and runs again after the new delay */
+void test_delayable_work_reschedule_after_delay_ended(void)
+{
+    static struct test_dwork_ctx busy = {.call_count = 0};
+    static struct test_dwork_ctx ctx = {.call_count = 0};
+
+    pouch_work_delayable_init(&busy.dwork, test_dwork_slow_handler);
+    pouch_work_delayable_init(&ctx.dwork, test_dwork_handler);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&busy.dwork, POUCH_NO_WAIT));
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
+
+    vTaskDelay(pdMS_TO_TICKS(50));
+    TEST_ASSERT_EQUAL_INT(0, ctx.call_count);
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_reschedule(&ctx.dwork, POUCH_MSEC(150)));
+
+    vTaskDelay(pdMS_TO_TICKS(100));
+    TEST_ASSERT_EQUAL_INT(1, ctx.call_count);
+    vTaskDelay(pdMS_TO_TICKS(150));
+    TEST_ASSERT_EQUAL_INT(2, ctx.call_count);
+}
+
 TEST_CASE("Delayable Work", "[pouch][dwork]")
 {
     RUN_TEST(test_delayable_work_init);
@@ -165,4 +254,8 @@ TEST_CASE("Delayable Work", "[pouch][dwork]")
     RUN_TEST(test_delayable_work_cancel);
     RUN_TEST(test_delayable_work_schedule_multiple);
     RUN_TEST(test_delayable_work_reinit);
+    RUN_TEST(test_delayable_work_schedule_keeps_pending);
+    RUN_TEST(test_delayable_work_stale_expiry_after_reschedule);
+    RUN_TEST(test_delayable_work_stale_expiry_after_cancel);
+    RUN_TEST(test_delayable_work_reschedule_after_delay_ended);
 }
