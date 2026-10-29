@@ -2,6 +2,8 @@
 #include <stdbool.h>
 #include <unity.h>
 #include <pouch/port.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #define SEM_INIT_COUNT 1
 #define SEM_LIMIT 2
@@ -74,9 +76,27 @@ void test_sem_static_define(void)
     TEST_ASSERT_NOT_EQUAL(0, ret);
 }
 
+void test_sem_take_timeout_in_msec(void)
+{
+    pouch_sem_t sem;
+    int ret;
+
+    ret = pouch_sem_init(&sem, 0, SEM_LIMIT);
+    TEST_ASSERT_EQUAL_INT(0, ret);
+
+    TickType_t start = xTaskGetTickCount();
+    ret = pouch_sem_take(&sem, POUCH_MSEC(200));
+    TickType_t elapsed_ms = pdTICKS_TO_MS(xTaskGetTickCount() - start);
+
+    TEST_ASSERT_NOT_EQUAL(0, ret);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(200, elapsed_ms);
+    TEST_ASSERT_LESS_THAN_UINT32(300, elapsed_ms);
+}
+
 TEST_CASE("Semaphores", "[pouch][semaphore]")
 {
     RUN_TEST(test_sem_init_give_take);
     RUN_TEST(test_sem_reset);
     RUN_TEST(test_sem_static_define);
+    RUN_TEST(test_sem_take_timeout_in_msec);
 }

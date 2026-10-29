@@ -330,7 +330,7 @@ int pouch_sem_init(pouch_sem_t *sem, unsigned int initial_count, unsigned int li
 
 int pouch_sem_take(pouch_sem_t *sem, pouch_timeout_t timeout)
 {
-    bool success = xSemaphoreTake(sem->handle, timeout);
+    bool success = xSemaphoreTake(sem->handle, pouch_timeout_to_freertos_ticks(timeout));
     return (pdTRUE == success) ? 0 : -EBUSY;
 }
 
