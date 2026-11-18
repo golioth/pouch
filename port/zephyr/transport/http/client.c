@@ -21,8 +21,6 @@
 #include <pouch/transport/downlink.h>
 #include <pouch/transport/uplink.h>
 
-#include <mbedtls/ssl_ciphersuites.h>
-
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(pouch_http);
 
