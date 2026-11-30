@@ -8,14 +8,27 @@
 #include "session.h"
 #include "../cert.h"
 #include "../block.h"
+#include "pouch/blockbuf.h"
 #include <errno.h>
 #include <stdint.h>
 #include <psa/crypto.h>
-#include <pouch/port.h>
 
 POUCH_LOG_REGISTER(saead_uplink, CONFIG_POUCH_COMMON_LOG_LEVEL);
 
 static struct session uplink;
+static struct pouch_buf *encrypt_buf;
+
+int saead_uplink_init(void)
+{
+    encrypt_buf = blockbuf_alloc(POUCH_NO_WAIT);
+    if (encrypt_buf == NULL)
+    {
+        POUCH_LOG_ERR("Insufficient block space, increase CONFIG_POUCH_BLOCK_COUNT");
+        return -ENOMEM;
+    }
+
+    return 0;
+}
 
 int saead_uplink_session_start(psa_algorithm_t algorithm, psa_key_id_t private_key)
 {
@@ -119,9 +132,25 @@ int saead_uplink_header_get(struct saead_info *info)
 
 struct pouch_buf *saead_uplink_encrypt_block(struct pouch_buf *block)
 {
-    struct pouch_buf *encrypted = session_encrypt_block(&uplink, block);
+    if (encrypt_buf == NULL)
+    {
+        POUCH_LOG_ERR("Encryption failed: Pouch not initialized.");
+        return NULL;
+    }
 
-    block_free(block);
+    int err = session_encrypt_block(&uplink, block, encrypt_buf);
+    if (err)
+    {
+        block_free(block);
+        buf_init(encrypt_buf);
+        return NULL;
+    }
+
+    struct pouch_buf *encrypted = encrypt_buf;
+
+    // block is now unused, so we can repurpose it for the next encryption:
+    encrypt_buf = block;
+    buf_init(encrypt_buf);
 
     return encrypted;
 }

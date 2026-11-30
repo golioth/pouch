@@ -28,13 +28,6 @@ int crypto_pouch_start(void);
 /** Construct the encryption info part of the pouch header */
 int crypto_header_get(struct encryption_info *encryption_info);
 
-/** Allocate a block buffer
- *
- * @return pointer to newly created buffer
- * @return NULL on failure
- */
-struct pouch_buf *crypto_block_buf_alloc(void);
-
 /**
  * Decrypt a block of data.
  *
