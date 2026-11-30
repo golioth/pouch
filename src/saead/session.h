@@ -111,7 +111,9 @@ int session_pouch_start(struct session *session, pouch_id_t pouch_id);
 struct pouch_buf *session_block_buf_alloc(void);
 
 /** Encrypt the next block in the given session */
-struct pouch_buf *session_encrypt_block(struct session *session, struct pouch_buf *block);
+int session_encrypt_block(struct session *session,
+                          struct pouch_buf *block,
+                          struct pouch_buf *encrypted);
 
 /**
  * Decrypt the next block in the given session

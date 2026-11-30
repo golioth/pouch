@@ -216,18 +216,13 @@ static bool pouch_is_open(const struct session *session)
     return true;
 }
 
-struct pouch_buf *session_encrypt_block(struct session *session, struct pouch_buf *block)
+int session_encrypt_block(struct session *session,
+                          struct pouch_buf *block,
+                          struct pouch_buf *encrypted)
 {
     if (!pouch_is_open(session))
     {
-        return NULL;
-    }
-
-    struct pouch_buf *encrypted = buf_alloc(MAX_CIPHERTEXT_BLOCK_SIZE);
-    if (encrypted == NULL)
-    {
-        POUCH_LOG_ERR("Couldn't allocate encrypted block");
-        return NULL;
+        return -EBUSY;
     }
 
     uint8_t nonce[NONCE_LEN];
@@ -243,15 +238,13 @@ struct pouch_buf *session_encrypt_block(struct session *session, struct pouch_bu
     if (err)
     {
         POUCH_LOG_ERR("Failed to read plaintext length: %d", err);
-        buf_free(encrypted);
-        return NULL;
+        return -EIO;
     }
 
     if (plaintext_len != pouch_bufview_available(&plaintext))
     {
         POUCH_LOG_ERR("Invalid plaintext length: %u", (unsigned int) plaintext_len);
-        buf_free(encrypted);
-        return NULL;
+        return -EIO;
     }
 
     size_t encrypted_len = plaintext_len + AUTH_TAG_LEN;
@@ -274,29 +267,27 @@ struct pouch_buf *session_encrypt_block(struct session *session, struct pouch_bu
     if (status != PSA_SUCCESS)
     {
         POUCH_LOG_ERR("Couldn't encrypt: %d", (int) status);
-        buf_free(encrypted);
-        return NULL;
+        return -EIO;
     }
 
     if (ciphertext_len != encrypted_len)
     {
         POUCH_LOG_ERR("Unexpected length");
-        buf_free(encrypted);
-        return NULL;
+        return -EIO;
     }
 
     if (session->pouch.block_index == UINT16_MAX)
     {
         // This pouch is now full, and we shouldn't accept any more blocks for it.
         pouch_atomic_clear_bit(session->flags, SAEAD_SESSION_POUCH_OPEN);
-        return encrypted;
+        return 0;
     }
 
     // prepare for the next block:
     memcpy(&session->pouch.ad, &ciphertext[plaintext_len], AUTH_TAG_LEN);
     session->pouch.block_index++;
 
-    return encrypted;
+    return 0;
 }
 
 struct pouch_buf *session_block_buf_alloc(void)

@@ -5,12 +5,11 @@
  */
 
 #include "header.h"
-#include "cert.h"
 #include "crypto.h"
 #include "buf.h"
+#include "saead/session.h"
 #include "cddl/header_encode.h"
 #include "cddl/header_decode.h"
-#include "saead/session.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -40,6 +39,15 @@
 #error "Unsupported encryption type"
 #endif
 
+enum
+{
+    FLAG_HEADER_IN_USE,
+    FLAG_COUNT,
+};
+
+POUCH_BUF_DEFINE(header, POUCH_HEADER_MAX_LEN);
+static POUCH_ATOMIC_DEFINE(flags, FLAG_COUNT);
+
 static int write_header(struct pouch_buf *buf, size_t maxlen)
 {
     struct pouch_header header = {
@@ -66,20 +74,31 @@ static int write_header(struct pouch_buf *buf, size_t maxlen)
 
 struct pouch_buf *pouch_header_create(void)
 {
-    struct pouch_buf *header = buf_alloc(POUCH_HEADER_MAX_LEN);
-    if (!header)
+    if (pouch_atomic_test_and_set_bit(flags, FLAG_HEADER_IN_USE))
     {
         return NULL;
     }
+
+    buf_init(header);
 
     int err = write_header(header, POUCH_HEADER_MAX_LEN);
     if (err)
     {
-        buf_free(header);
+        pouch_atomic_clear_bit(flags, FLAG_HEADER_IN_USE);
         return NULL;
     }
 
     return header;
+}
+
+void pouch_header_free(struct pouch_buf *buf)
+{
+    if (buf != header)
+    {
+        return;
+    }
+
+    pouch_atomic_clear_bit(flags, FLAG_HEADER_IN_USE);
 }
 
 int pouch_parse_header(const struct pouch_bufview *v, struct pouch_header *header)

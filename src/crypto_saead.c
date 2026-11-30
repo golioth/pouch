@@ -33,6 +33,12 @@ int crypto_init(const struct pouch_config *config)
         return err;
     }
 
+    err = saead_uplink_init();
+    if (err)
+    {
+        return err;
+    }
+
     pkey = config->private_key;
 
     return 0;
@@ -111,11 +117,6 @@ int crypto_header_get(struct encryption_info *encryption_info)
 {
     encryption_info->Union_choice = encryption_info_union_saead_info_m_c;
     return saead_uplink_header_get(&encryption_info->saead_info_m);
-}
-
-struct pouch_buf *crypto_block_buf_alloc(void)
-{
-    return saead_downlink_block_buf_alloc();
 }
 
 int crypto_decrypt_block(const struct pouch_buf *block, struct pouch_buf *decrypted)

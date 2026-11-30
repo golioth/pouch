@@ -10,7 +10,7 @@
 
 K_MEM_SLAB_DEFINE(blockbuf,
                   WB_UP(POUCH_BUF_OVERHEAD + MAX_CIPHERTEXT_BLOCK_SIZE),
-                  CONFIG_POUCH_BLOCK_COUNT,
+                  CONFIG_POUCH_BLOCK_COUNT + 1,
                   4);
 
 struct pouch_buf *blockbuf_alloc(pouch_timeout_t timeout)

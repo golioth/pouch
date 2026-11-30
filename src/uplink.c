@@ -9,6 +9,7 @@
 #include "entry.h"
 #include "stream.h"
 #include "crypto.h"
+#include "block.h"
 #include "downlink.h"
 
 #include <errno.h>
@@ -39,8 +40,8 @@ POUCH_THREAD_STACK_DEFINE(uplink_processing_stack, CONFIG_POUCH_UPLINK_PROCESSIN
 
 struct pouch_uplink
 {
-    struct pouch_buf *header;
     POUCH_ATOMIC_DEFINE(flags, FLAG_COUNT);
+    struct pouch_buf *header;
     pouch_atomic_t id;
     int error;
 
@@ -90,12 +91,6 @@ static void process_blocks(pouch_work_t *work)
             continue;
         }
 
-        if (uplink.header)
-        {
-            buf_queue_submit(&uplink.transport.queue, uplink.header);
-            uplink.header = NULL;
-        }
-
         buf_queue_submit(&uplink.transport.queue, encrypted);
     }
 
@@ -105,6 +100,18 @@ static void process_blocks(pouch_work_t *work)
     }
 
     pouch_sem_give(&uplink.transport.has_queue_sem);
+}
+
+static void free_transport_reader(void)
+{
+    // Header shouldn't be freed:
+    struct pouch_buf *buf = (struct pouch_buf *) uplink.transport.reader.buf;
+    if (buf != NULL && buf != uplink.header)
+    {
+        block_free(buf);
+    }
+
+    pouch_bufview_clear(&uplink.transport.reader);
 }
 
 static void end_session(void)
@@ -230,11 +237,14 @@ int pouch_uplink_pouch_open(void)
 
     // Create the header, but don't push it to the queue until we have data to send:
     uplink.header = pouch_header_create();
-    if (!uplink.header)
+    if (uplink.header == NULL)
     {
         pouch_atomic_clear_bit(uplink.flags, POUCH_ACTIVE);
-        return -ENOMEM;
+        return -EIO;
     }
+
+    // This will start out with the header, then move on to the enqueued blocks:
+    pouch_bufview_init(&uplink.transport.reader, uplink.header);
 
     pouch_event_emit(POUCH_EVENT_POUCH_OPEN);
 
@@ -262,6 +272,20 @@ enum pouch_result pouch_uplink_fill(uint8_t *dst, size_t *len)
         return POUCH_ERROR;
     }
 
+    if (uplink.transport.reader.buf == uplink.header)
+    {
+        // Need to read pouch is open before checking if the queue is empty, as the worker thread
+        // could push the block, then close the pouch inbetween, which would make us discard
+        // the pushed buffer.
+        bool is_open = pouch_is_open();
+        if (buf_queue_is_empty(&uplink.transport.queue))
+        {
+            // There's no data queued yet, so we won't send the header.
+            // If the pouch closed before the header was sent, we just close it:
+            return is_open ? POUCH_MORE_DATA : POUCH_NO_MORE_DATA;
+        }
+    }
+
     while (*len < maxlen)
     {
         if (!pouch_bufview_is_ready(&uplink.transport.reader))
@@ -279,7 +303,7 @@ enum pouch_result pouch_uplink_fill(uint8_t *dst, size_t *len)
 
         if (!pouch_bufview_available(&uplink.transport.reader))
         {
-            pouch_bufview_free(&uplink.transport.reader);
+            free_transport_reader();
         }
     }
 
@@ -303,16 +327,12 @@ static void pouch_close_internal(void)
     struct pouch_buf *buf;
     while ((buf = buf_queue_get(&uplink.transport.queue)))
     {
-        buf_free(buf);
+        block_free(buf);
     }
 
-    pouch_bufview_free(&uplink.transport.reader);
-
-    if (uplink.header)
-    {
-        buf_free(uplink.header);
-        uplink.header = NULL;
-    }
+    free_transport_reader();
+    pouch_header_free(uplink.header);
+    uplink.header = NULL;
 
     pouch_atomic_clear_bit(uplink.flags, POUCH_ACTIVE);
 }
