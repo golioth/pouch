@@ -47,17 +47,17 @@ struct session_id
 
 enum session_flags
 {
-    SESSION_VALID,
-    SESSION_ACTIVE,
-    SESSION_HAS_POUCH,
-    SESSION_POUCH_OPEN,
-    SESSION_FLAG_COUNT,
+    SAEAD_SESSION_VALID,
+    SAEAD_SESSION_ACTIVE,
+    SAEAD_SESSION_HAS_POUCH,
+    SAEAD_SESSION_POUCH_OPEN,
+    SAEAD_SESSION_FLAG_COUNT,
 };
 
 struct session
 {
     struct session_id id;
-    POUCH_ATOMIC_DEFINE(flags, SESSION_FLAG_COUNT);
+    POUCH_ATOMIC_DEFINE(flags, SAEAD_SESSION_FLAG_COUNT);
     psa_algorithm_t algorithm;
     psa_key_id_t key;
     uint8_t max_block_size_log;
