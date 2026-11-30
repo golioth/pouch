@@ -9,6 +9,9 @@
 #include "../buf.h"
 #include "cddl/header_types.h"
 
+/** Initialize uplink */
+int saead_uplink_init(void);
+
 /** Start an uplink session */
 int saead_uplink_session_start(psa_algorithm_t algorithm, psa_key_id_t private_key);
 

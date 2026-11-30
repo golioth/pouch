@@ -14,6 +14,12 @@
 /** Size of overhead required by pouch buffers, in addition to the usable memory area */
 #define POUCH_BUF_OVERHEAD (sizeof(pouch_slist_node_t) + sizeof(size_t))
 
+/** Define a pouch buffer */
+#define POUCH_BUF_DEFINE(_name, _size)                                                        \
+    static size_t _##_name##_buf[DIV_ROUND_UP(POUCH_BUF_OVERHEAD + (_size), sizeof(size_t))]; \
+    static struct pouch_buf *_name = (struct pouch_buf *) &_##_name##_buf;
+
+
 /** Single pouch buffer */
 struct pouch_buf;
 
@@ -154,10 +160,9 @@ static inline bool pouch_bufview_is_ready(const struct pouch_bufview *v)
     return v->buf != NULL && pouch_bufview_available(v) > 0;
 }
 
-/** Free the associated buffer and reset the bufview. */
-static inline void pouch_bufview_free(struct pouch_bufview *v)
+/** Clear the internal state of the bufview. */
+static inline void pouch_bufview_clear(struct pouch_bufview *v)
 {
-    buf_free((struct pouch_buf *) v->buf);
     v->buf = NULL;
     v->offset = 0;
 }

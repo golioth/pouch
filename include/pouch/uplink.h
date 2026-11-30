@@ -43,6 +43,13 @@ typedef void (*pouch_uplink_handler_t)(void);
  * The content type is defined by the CoAP Content-Formats sub-registry within the IANA CoRE.
  * See @ref content_types.
  *
+ * Entries are packed into blocks from a fixed pool of CONFIG_POUCH_BLOCK_COUNT blocks.
+ * A block is only returned to the pool once the transport has pulled it, so if the transport
+ * pulls data slower than the application writes it, the pool may run out while blocks are
+ * queued for transport. The write then waits for a free block until @p timeout expires, and
+ * fails with -ENOMEM if none becomes available. The application should either retry the write
+ * later, or increase CONFIG_POUCH_BLOCK_COUNT.
+ *
  * @param path The path to write the entry to.
  * @param content_type The content type of the entry.
  * @param data The data to write.
@@ -50,6 +57,7 @@ typedef void (*pouch_uplink_handler_t)(void);
  * @param timeout The timeout for the operation in milliseconds.
  *
  * @return 0 on success or a negative error code on failure.
+ * @retval -ENOMEM No block became available before the timeout expired.
  */
 int pouch_uplink_entry_write(const char *path,
                              uint16_t content_type,
@@ -98,6 +106,11 @@ struct pouch_stream *pouch_uplink_stream_open(const char *path,
  * the function will return the number of bytes written before the memory allocation failed.
  * The caller should retry the write operation with the remaining data once more memory is
  * available.
+ *
+ * Stream data is written into blocks from a fixed pool of CONFIG_POUCH_BLOCK_COUNT blocks, which
+ * are only returned to the pool once the transport has pulled them. If the transport pulls data
+ * slower than the application writes it, the pool may run out while blocks are queued for
+ * transport, resulting in a short write once @p timeout expires.
  *
  * @note This function is not thread-safe. The caller must ensure that only one thread writes to a
  * stream at a time.
