@@ -9,7 +9,7 @@
 #include <zephyr/sys/util.h>
 
 K_MEM_SLAB_DEFINE(blockbuf,
-                  WB_UP(POUCH_BUF_OVERHEAD + MAX_PLAINTEXT_BLOCK_SIZE),
+                  WB_UP(POUCH_BUF_OVERHEAD + MAX_CIPHERTEXT_BLOCK_SIZE),
                   CONFIG_POUCH_BLOCK_COUNT,
                   4);
 
