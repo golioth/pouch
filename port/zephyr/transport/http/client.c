@@ -275,6 +275,12 @@ static int pouch_http_payload_callback(int sock, struct http_request *req, void 
             goto finish_with_error;
         }
 
+        /* A zero-size chunk is the last-chunk and ends the body (RFC 9112 7.1) */
+        if (0 == pouch_data_len)
+        {
+            break;
+        }
+
         /* Write HEX_CHUNK_SIZE + CRLF to start chunk */
         chunk_header_len =
             snprintk(chunk_header, sizeof(chunk_header), "%X\r\n", (int) pouch_data_len);
