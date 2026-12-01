@@ -7,7 +7,6 @@
 import logging
 import re
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
@@ -20,6 +19,10 @@ _SIMULATOR_PLATFORMS = {
     "native_sim/native/64",
     "nrf52_bsim/native",
 }
+
+_CREDENTIALS_CHECK_PATTERN = (
+    "Credentials loaded|Failed to load (certificate|private key)"
+)
 
 
 def _read_kconfig_value(config_path: Path, key: str) -> str | None:
@@ -116,36 +119,44 @@ def _upload_credentials(serial_port, creds_dir):
         logger.info("Uploaded %s -> %s", local_name, remote_path)
 
 
+def _reset_device(serial_port):
+    logger.info("Resetting device")
+    subprocess.run(["smpmgr", "--port", serial_port, "os", "reset"], check=True)
+
+
 def _provision_hardware(device_object, creds_dir):
+    """Upload the credentials to the launched device and reboot it.
+
+    The console port must survive the device's reset.
+    """
     serial_port = device_object.device_config.serial_configs[0].port
-    build_dir = device_object.device_config.build_dir
 
-    logger.info("Flashing firmware")
-    flash_cmd = ["west", "flash", "--no-rebuild", "-d", str(build_dir)]
+    logger.info("Waiting for the application to start")
+    device_object.readlines_until(regex=_CREDENTIALS_CHECK_PATTERN, timeout=60.0)
 
-    west_flash_extra_args = device_object.device_config.west_flash_extra_args
-    if west_flash_extra_args:
-        flash_cmd.extend(["--", *west_flash_extra_args])
-
-    subprocess.run(flash_cmd, check=True)
-
-    logger.info("Waiting for device to boot")
-    time.sleep(15)
+    # smpmgr needs the console port to itself. Closing the port can end
+    # twister's reader thread, and close() runs twister's post-script only
+    # while a reader runs.
+    device_object.disconnect()
+    device_object.stop_reader()
+    device_object.start_reader()
+    device_object.clear_buffer()
 
     _upload_credentials(serial_port, creds_dir)
+    _reset_device(serial_port)
 
-    # Device needs reboot; we rely on device_object.launch()
+    device_object.connect()
 
 
 @pytest.fixture(scope="module")
 def dut(request, device_object, creds_dir, creds):
     device_object.initialize_log_files(request.node.name)
 
+    device_object.launch()
+
     platform = device_object.device_config.platform
     if platform not in _SIMULATOR_PLATFORMS:
         _provision_hardware(device_object, creds_dir)
-
-    device_object.launch()
 
     logger.info("Waiting for device to boot and load credentials")
     device_object.readlines_until(regex="Credentials loaded", timeout=60.0)
