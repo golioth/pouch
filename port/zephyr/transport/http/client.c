@@ -36,6 +36,7 @@ enum client_flag
     FLAG_SERVER_CERT_DOWNLOADED,
     FLAG_POUCH_CERT_UPLOADED,
     FLAG_SYNCING,
+    FLAG_DOWNLINK_STARTED,
     FLAG_COUNT,
 };
 
@@ -172,7 +173,7 @@ static int pouch_http_response_callback(struct http_response *rsp,
         return -EINVAL;
     }
 
-    if (0 == ctx->rcv_offset)
+    if (false == atomic_test_and_set_bit(client_flags, FLAG_DOWNLINK_STARTED))
     {
         int err = pouch_downlink_start();
         if (err)
@@ -529,6 +530,7 @@ static int send_pouch_uplink(struct sync_context *sync)
     const char *headers[] = {"Transfer-Encoding: chunked\r\n", NULL};
 
     sync->rcv_offset = 0;
+    atomic_clear_bit(client_flags, FLAG_DOWNLINK_STARTED);
 
     struct http_request req = {
         .method = HTTP_POST,
