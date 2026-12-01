@@ -65,11 +65,18 @@ enum pouch_result pouch_uplink_fill(uint8_t *dst, size_t *dst_len)
     return step->res;
 }
 
-void pouch_uplink_finish(void) {}
+void pouch_uplink_finish(void)
+{
+    stubs.uplink_finishes++;
+}
 
 int pouch_downlink_start(void)
 {
     stubs.downlink_starts++;
+    if (stubs.downlink_start_err)
+    {
+        return stubs.downlink_start_err;
+    }
     if (stubs.downlink_open)
     {
         return -EALREADY;
@@ -82,16 +89,29 @@ int pouch_downlink_push(const void *buf, size_t buf_len)
 {
     zassert_true(stubs.downlink_open, "push without a started downlink");
 
+    stubs.downlink_pushes++;
+    if (stubs.push_failed_at)
+    {
+        stubs.pushes_after_err++;
+    }
+
     if (buf_len == 0)
     {
         stubs.empty_pushes++;
         return 0;
     }
 
-    zassert_true(stubs.downlink_len + buf_len <= sizeof(stubs.downlink), "downlink too long");
+    size_t end = stubs.downlink_len + buf_len;
+    if (stubs.push_err && end >= stubs.push_err_at)
+    {
+        stubs.push_failed_at = end;
+        return stubs.push_err;
+    }
+
+    zassert_true(end <= sizeof(stubs.downlink), "downlink too long");
 
     memcpy(&stubs.downlink[stubs.downlink_len], buf, buf_len);
-    stubs.downlink_len += buf_len;
+    stubs.downlink_len = end;
 
     return 0;
 }

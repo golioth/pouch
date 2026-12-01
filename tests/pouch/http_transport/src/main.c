@@ -4,7 +4,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/net/http/client.h>
 #include <zephyr/net/socket.h>
+
+static int http_request_result;
+
+static int record_http_request(int sock, struct http_request *req, int32_t timeout, void *user_data)
+{
+    http_request_result = http_client_req(sock, req, timeout, user_data);
+    return http_request_result;
+}
 
 /* TCP and TLS sockets accept zero-length sends; the socket pair rejects them */
 static ssize_t stream_send(int sock, const void *buf, size_t len, int flags)
@@ -12,12 +21,14 @@ static ssize_t stream_send(int sock, const void *buf, size_t len, int flags)
     return len == 0 ? 0 : zsock_send(sock, buf, len, flags);
 }
 
+#define http_client_req record_http_request
 #define zsock_send stream_send
 
 /* Included to reach its static functions and variables */
 #include "client.c"
 
 #undef zsock_send
+#undef http_client_req
 
 #include <stdlib.h>
 #include <string.h>
@@ -237,7 +248,7 @@ static void server_entry(void *p1, void *p2, void *p3)
     }
 }
 
-static int sync_uplink_steps(const struct fill_step *steps, size_t step_count)
+static int run_sync(const struct fill_step *steps, size_t step_count)
 {
     int sv[2];
 
@@ -263,9 +274,17 @@ static int sync_uplink_steps(const struct fill_step *steps, size_t step_count)
                     0,
                     K_NO_WAIT);
 
+    http_request_result = 0;
     int err = send_pouch_uplink(&_sync_ctx);
 
     zassert_ok(k_thread_join(&server_thread, K_SECONDS(10)));
+    return err;
+}
+
+static int sync_uplink_steps(const struct fill_step *steps, size_t step_count)
+{
+    int err = run_sync(steps, step_count);
+
     zassert_ok(server.err);
     return err;
 }
@@ -273,6 +292,15 @@ static int sync_uplink_steps(const struct fill_step *steps, size_t step_count)
 static int sync_uplink(void)
 {
     return sync_uplink_steps(one_fill, ARRAY_SIZE(one_fill));
+}
+
+/* The client may close the connection before the server has sent the whole response */
+static int sync_uplink_rejected_early(void)
+{
+    int err = run_sync(one_fill, ARRAY_SIZE(one_fill));
+
+    zassert_true(request.terminated, "server: %d", server.err);
+    return err;
 }
 
 static void close_socket_pair(void)
@@ -456,6 +484,149 @@ ZTEST(http_transport, test_empty_fill_while_open)
     zassert_ok(sync_uplink_steps(steps, ARRAY_SIZE(steps)));
     assert_uplink(124);
     zassert_equal(stubs.queue_waits, 4);
+}
+
+static const char *const split_downlink[] = {
+    "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n01234",
+    "56789",
+    NULL,
+};
+
+static const char *const partial_downlink[] = {
+    "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n01234",
+    NULL,
+};
+
+ZTEST(http_transport, test_downlink)
+{
+    server.response = split_downlink;
+
+    zassert_ok(sync_uplink());
+    assert_uplink(20);
+    assert_downlink("0123456789");
+}
+
+ZTEST(http_transport, test_downlink_rejected_in_final_read)
+{
+    server.response = headers_and_body;
+    stubs.push_err = -ENOTSUP;
+    stubs.push_err_at = 10;
+
+    int err = sync_uplink();
+
+    zassert_equal(err, -ENOTSUP, "sync: %d", err);
+    zassert_true(request.terminated);
+    zassert_equal(stubs.push_failed_at, 10);
+    zassert_equal(stubs.pushes_after_err, 0);
+    zassert_false(stubs.downlink_open);
+    zassert_equal(_sock, -1);
+}
+
+ZTEST(http_transport, test_downlink_rejected_before_final_read)
+{
+    server.response = partial_downlink;
+    stubs.push_err = -ENOTSUP;
+
+    int err = sync_uplink();
+
+    zassert_equal(err, -ENOTSUP, "sync: %d", err);
+    zassert_equal(http_request_result, -ECONNABORTED, "HTTP client: %d", http_request_result);
+    zassert_true(request.terminated);
+    zassert_equal(stubs.pushes_after_err, 0);
+    zassert_false(stubs.downlink_open);
+    zassert_equal(_sock, -1);
+}
+
+ZTEST(http_transport, test_downlink_start_error)
+{
+    stubs.downlink_start_err = -ENOMEM;
+
+    int err = sync_uplink_rejected_early();
+
+    zassert_equal(err, -ENOMEM, "sync: %d", err);
+    zassert_equal(stubs.downlink_starts, 1);
+    zassert_equal(stubs.downlink_pushes, 0);
+    zassert_false(stubs.downlink_open);
+    zassert_equal(_sock, -1);
+}
+
+ZTEST(http_transport, test_sync_after_rejected_downlink)
+{
+    server.response = headers_and_body;
+    stubs.push_err = -ENOTSUP;
+    stubs.push_err_at = 10;
+    atomic_set_bit(client_flags, FLAG_SERVER_CERT_DOWNLOADED);
+    atomic_set_bit(client_flags, FLAG_POUCH_CERT_UPLOADED);
+
+    int err = sync_uplink();
+
+    zassert_equal(err, -ENOTSUP, "sync: %d", err);
+    zassert_false(stubs.downlink_open);
+    zassert_equal(stubs.uplink_finishes, 1);
+    zassert_false(atomic_test_bit(client_flags, FLAG_SERVER_CERT_DOWNLOADED));
+    zassert_false(atomic_test_bit(client_flags, FLAG_POUCH_CERT_UPLOADED));
+
+    struct zsock_pollfd pfd = {
+        .fd = server.sock,
+        .events = ZSOCK_POLLIN,
+    };
+    char byte;
+    zassert_equal(zsock_poll(&pfd, 1, 0), 1, "peer did not close the socket");
+    zassert_equal(zsock_recv(server.sock, &byte, sizeof(byte), 0), 0, "expected EOF");
+
+    close_socket_pair();
+    stubs_reset();
+    server.response = split_downlink;
+
+    zassert_ok(sync_uplink());
+    assert_uplink(20);
+    assert_downlink("0123456789");
+}
+
+ZTEST(http_transport, test_error_status)
+{
+    static const char *const response[] = {
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found",
+        NULL,
+    };
+
+    server.response = response;
+
+    int err = sync_uplink_rejected_early();
+
+    zassert_equal(err, -EINVAL, "sync: %d", err);
+    zassert_equal(stubs.downlink_starts, 0);
+    zassert_equal(_sock, -1);
+}
+
+ZTEST(http_transport, test_no_response)
+{
+    static const char *const response[] = {NULL};
+
+    server.response = response;
+    server.hang_up = true;
+
+    int err = sync_uplink();
+
+    /* http_client_req() reports the closed connection as a final response with status 0 */
+    zassert_equal(err, -EINVAL, "sync: %d", err);
+    zassert_true(request.terminated);
+    zassert_equal(_sock, -1);
+}
+
+ZTEST(http_transport, test_hang_up_mid_body)
+{
+    server.response = partial_downlink;
+    server.hang_up = true;
+
+    int err = sync_uplink();
+
+    zassert_true(err == -EBADMSG || err == -ECONNRESET, "sync: %d", err);
+    zassert_true(request.terminated);
+    zassert_equal(stubs.downlink_len, 5);
+    zassert_mem_equal(stubs.downlink, "01234", 5);
+    zassert_false(stubs.downlink_open);
+    zassert_equal(_sock, -1);
 }
 
 static void *suite_setup(void)
