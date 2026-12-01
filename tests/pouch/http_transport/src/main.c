@@ -161,12 +161,30 @@ static int read_request(int sock)
     return 0;
 }
 
+static int send_all(int sock, const void *buf, size_t len)
+{
+    const uint8_t *p = buf;
+
+    while (len > 0)
+    {
+        ssize_t ret = zsock_send(sock, p, len, 0);
+        if (ret <= 0)
+        {
+            return -EIO;
+        }
+        p += ret;
+        len -= ret;
+    }
+
+    return 0;
+}
+
 static void server_entry(void *p1, void *p2, void *p3)
 {
     server.err = read_request(server.sock);
     if (server.err == 0)
     {
-        zsock_send(server.sock, response, sizeof(response) - 1, 0);
+        server.err = send_all(server.sock, response, sizeof(response) - 1);
     }
 }
 
