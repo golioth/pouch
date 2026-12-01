@@ -8,3 +8,6 @@ common:
   tags: test_framework
 tests:
   pouch.http_transport: {}
+  pouch.http_transport.short_writes:
+    extra_configs:
+      - CONFIG_NET_SOCKETPAIR_BUFFER_SIZE=16
