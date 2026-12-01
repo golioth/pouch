@@ -231,6 +231,30 @@ static int get_data_from_pouch(uint8_t *buf, size_t *buf_len, bool *is_last)
     }
 }
 
+/* A blocking send may write less than len, e.g. up to the TCP send window or one TLS record */
+static int sendall(int sock, const void *buf, size_t len)
+{
+    const uint8_t *p = buf;
+
+    while (len > 0)
+    {
+        ssize_t ret = zsock_send(sock, p, len, 0);
+        if (0 > ret)
+        {
+            return -errno;
+        }
+        if (0 == ret)
+        {
+            return -EIO;
+        }
+
+        p += ret;
+        len -= ret;
+    }
+
+    return 0;
+}
+
 /**
  * Callback for the http_client to supply uplink data
  *
@@ -245,7 +269,6 @@ static int pouch_http_payload_callback(int sock, struct http_request *req, void 
     LOG_INF("HTTP Client requesting payload");
 
     int err;
-    ssize_t ret;
     size_t pouch_data_len;
     bool is_last = false;
     size_t payload_size = 0;
@@ -291,44 +314,40 @@ static int pouch_http_payload_callback(int sock, struct http_request *req, void 
             goto finish_with_error;
         }
 
-        ret = zsock_send(sock, chunk_header, chunk_header_len, 0);
-        if (0 > ret)
+        err = sendall(sock, chunk_header, chunk_header_len);
+        if (0 != err)
         {
-            err = -errno;
             LOG_ERR("Failed to send chunk header: %d", err);
             goto finish_with_error;
         }
-        payload_size += ret;
+        payload_size += chunk_header_len;
 
-        ret = zsock_send(sock, sync->scratch, pouch_data_len, 0);
-        if (0 > ret)
+        err = sendall(sock, sync->scratch, pouch_data_len);
+        if (0 != err)
         {
-            err = -errno;
             LOG_ERR("Failed to send data: %d", err);
             goto finish_with_error;
         }
-        payload_size += ret;
+        payload_size += pouch_data_len;
 
         /* Write CRLF to complete chunk */
-        ret = zsock_send(sock, "\r\n", 2, 0);
-        if (0 > ret)
+        err = sendall(sock, "\r\n", 2);
+        if (0 != err)
         {
-            err = -errno;
             LOG_ERR("Failed to send chunk footer: %d", err);
             goto finish_with_error;
         }
-        payload_size += ret;
+        payload_size += 2;
     }
 
     /* Write 0 block to finish chunk post */
-    ret = zsock_send(sock, "0\r\n\r\n", 5, 0);
-    if (0 > ret)
+    err = sendall(sock, "0\r\n\r\n", 5);
+    if (0 != err)
     {
-        err = -errno;
         LOG_ERR("Failed to finish chunk post: %d", err);
         goto finish_with_error;
     }
-    payload_size += ret;
+    payload_size += 5;
 
     LOG_INF("Uplink chunks sent: %zu bytes", payload_size);
     err = 0;
