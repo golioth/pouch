@@ -4,9 +4,22 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/net/socket.h>
+
+/* TCP and TLS sockets accept zero-length sends; the socket pair rejects them */
+static ssize_t stream_send(int sock, const void *buf, size_t len, int flags)
+{
+    return len == 0 ? 0 : zsock_send(sock, buf, len, flags);
+}
+
+#define zsock_send stream_send
+
 /* Included to reach its static functions and variables */
 #include "client.c"
 
+#undef zsock_send
+
+#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/ztest.h>
@@ -14,11 +27,23 @@
 #include "stubs.h"
 
 #define LARGE_BODY_LEN 600
+#define MAX_CHUNKS 32
 
 BUILD_ASSERT(LARGE_BODY_LEN > CONFIG_POUCH_HTTP_RCV_BUF_SIZE, "a large body takes several reads");
 
 static char large_body[LARGE_BODY_LEN + 1];
 static char large_response[64 + LARGE_BODY_LEN + 1];
+
+static uint8_t uplink[512];
+
+static const struct fill_step one_fill[] = {
+    {20, POUCH_NO_MORE_DATA},
+};
+
+static const char *const ok_response[] = {
+    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+    NULL,
+};
 
 static const char *const headers_and_body[] = {
     "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789",
@@ -42,27 +67,132 @@ static struct server
     int err;
 } server;
 
+/* Request as decoded by the server */
+static struct request
+{
+    bool chunked;
+    bool terminated;
+    uint8_t body[sizeof(uplink)];
+    size_t body_len;
+    size_t chunks[MAX_CHUNKS];
+    size_t chunk_count;
+} request;
+
 K_THREAD_STACK_DEFINE(server_stack, 4096);
 static struct k_thread server_thread;
 
-/* Reads the request up to the last-chunk and the empty line that end its body */
-static int read_request(int sock)
+static int recv_all(int sock, void *buf, size_t len)
 {
-    static const char end[] = "\r\n0\r\n\r\n";
-    char tail[sizeof(end) - 1] = {0};
+    uint8_t *p = buf;
 
-    while (memcmp(tail, end, sizeof(tail)) != 0)
+    while (len > 0)
+    {
+        ssize_t ret = zsock_recv(sock, p, len, 0);
+        if (ret <= 0)
+        {
+            return -EIO;
+        }
+        p += ret;
+        len -= ret;
+    }
+
+    return 0;
+}
+
+/* Reads one CRLF-terminated line, without the CRLF */
+static int read_line(int sock, char *line, size_t size)
+{
+    size_t len = 0;
+
+    while (true)
     {
         char c;
 
-        if (zsock_recv(sock, &c, 1, 0) != 1)
+        if (recv_all(sock, &c, 1))
         {
             return -EIO;
         }
 
-        memmove(tail, tail + 1, sizeof(tail) - 1);
-        tail[sizeof(tail) - 1] = c;
+        if (c == '\n' && len > 0 && line[len - 1] == '\r')
+        {
+            line[len - 1] = '\0';
+            return len - 1;
+        }
+
+        if (len == size - 1)
+        {
+            return -ENOMEM;
+        }
+        line[len++] = c;
     }
+}
+
+static int read_request(int sock)
+{
+    char line[128];
+    int len;
+
+    memset(&request, 0, sizeof(request));
+
+    len = read_line(sock, line, sizeof(line));
+    if (len < 0 || strncmp(line, "POST /.g/pouch ", 15) != 0)
+    {
+        return -EBADMSG;
+    }
+
+    while ((len = read_line(sock, line, sizeof(line))) > 0)
+    {
+        if (strcmp(line, "Transfer-Encoding: chunked") == 0)
+        {
+            request.chunked = true;
+        }
+    }
+    if (len < 0)
+    {
+        return len;
+    }
+
+    /* RFC 9112 7.1: chunks, then a zero-size last-chunk and an empty trailer section */
+    while (true)
+    {
+        char *end;
+
+        len = read_line(sock, line, sizeof(line));
+        if (len <= 0)
+        {
+            return -EBADMSG;
+        }
+
+        size_t size = strtoul(line, &end, 16);
+        if (*end != '\0' || request.chunk_count == MAX_CHUNKS
+            || request.body_len + size > sizeof(request.body))
+        {
+            return -EBADMSG;
+        }
+        request.chunks[request.chunk_count++] = size;
+
+        if (size == 0)
+        {
+            break;
+        }
+
+        if (recv_all(sock, &request.body[request.body_len], size))
+        {
+            return -EIO;
+        }
+        request.body_len += size;
+
+        if (read_line(sock, line, sizeof(line)) != 0)
+        {
+            return -EBADMSG;
+        }
+    }
+
+    if (read_line(sock, line, sizeof(line)) != 0)
+    {
+        return -EBADMSG;
+    }
+    request.terminated = true;
 
     return 0;
 }
@@ -107,11 +237,17 @@ static void server_entry(void *p1, void *p2, void *p3)
     }
 }
 
-static int sync_uplink(void)
+static int sync_uplink_steps(const struct fill_step *steps, size_t step_count)
 {
     int sv[2];
 
     zassert_ok(zsock_socketpair(AF_UNIX, SOCK_STREAM, 0, sv), "socketpair: %d", errno);
+
+    stubs.steps = steps;
+    stubs.step_count = step_count;
+    stubs.step = 0;
+    stubs.uplink = uplink;
+    stubs.uplink_off = 0;
 
     _sock = sv[0];
     server.sock = sv[1];
@@ -132,6 +268,11 @@ static int sync_uplink(void)
     zassert_ok(k_thread_join(&server_thread, K_SECONDS(10)));
     zassert_ok(server.err);
     return err;
+}
+
+static int sync_uplink(void)
+{
+    return sync_uplink_steps(one_fill, ARRAY_SIZE(one_fill));
 }
 
 static void close_socket_pair(void)
@@ -164,6 +305,43 @@ static void assert_downlink(const char *data)
     assert_started_and_finished_once();
     zassert_equal(stubs.downlink_len, len, "downlink %zu != %zu", stubs.downlink_len, len);
     zassert_mem_equal(stubs.downlink, data, len);
+}
+
+static void assert_nothing_after_request(void)
+{
+    struct zsock_pollfd pfd = {
+        .fd = server.sock,
+        .events = ZSOCK_POLLIN,
+    };
+
+    /* The socket pair ignores ZSOCK_MSG_DONTWAIT */
+    if (zsock_poll(&pfd, 1, 0) != 0)
+    {
+        char extra[16] = {0};
+        ssize_t len = zsock_recv(server.sock, extra, sizeof(extra) - 1, 0);
+
+        zassert_unreachable("%zd bytes after the request body: \"%s\"", len, extra);
+    }
+}
+
+static void assert_uplink(size_t len)
+{
+    zassert_true(request.chunked);
+    zassert_true(request.terminated);
+    zassert_equal(request.body_len, len, "body %zu != %zu", request.body_len, len);
+    zassert_mem_equal(request.body, uplink, len);
+
+    zassert_true(request.chunk_count > 0);
+    for (size_t i = 0; i < request.chunk_count - 1; i++)
+    {
+        zassert_not_equal(request.chunks[i], 0, "empty chunk %zu ends the body early", i);
+    }
+
+    assert_nothing_after_request();
+
+    zassert_equal(stubs.step, stubs.step_count);
+    zassert_equal(stubs.pouch_opens, 1);
+    zassert_equal(stubs.pouch_closes, 1);
 }
 
 ZTEST(http_transport, test_downlink_in_one_read)
@@ -230,8 +408,63 @@ ZTEST(http_transport, test_sync_after_hang_up_after_headers)
     assert_downlink("0123456789");
 }
 
+ZTEST(http_transport, test_last_fill_with_data)
+{
+    static const struct fill_step steps[] = {
+        {64, POUCH_MORE_DATA},
+        {20, POUCH_NO_MORE_DATA},
+    };
+
+    zassert_ok(sync_uplink_steps(steps, ARRAY_SIZE(steps)));
+    assert_uplink(84);
+}
+
+ZTEST(http_transport, test_last_fill_empty)
+{
+    static const struct fill_step steps[] = {
+        {64, POUCH_MORE_DATA},
+        {30, POUCH_MORE_DATA},
+        {0, POUCH_NO_MORE_DATA},
+    };
+
+    zassert_ok(sync_uplink_steps(steps, ARRAY_SIZE(steps)));
+    assert_uplink(94);
+}
+
+ZTEST(http_transport, test_empty_pouch)
+{
+    static const struct fill_step steps[] = {
+        {0, POUCH_NO_MORE_DATA},
+    };
+
+    zassert_ok(sync_uplink_steps(steps, ARRAY_SIZE(steps)));
+    assert_uplink(0);
+}
+
+ZTEST(http_transport, test_empty_fill_while_open)
+{
+    static const struct fill_step steps[] = {
+        {0, POUCH_MORE_DATA},
+        {0, POUCH_MORE_DATA},
+        {40, POUCH_MORE_DATA},
+        {0, POUCH_MORE_DATA},
+        {64, POUCH_MORE_DATA},
+        {0, POUCH_MORE_DATA},
+        {20, POUCH_NO_MORE_DATA},
+    };
+
+    zassert_ok(sync_uplink_steps(steps, ARRAY_SIZE(steps)));
+    assert_uplink(124);
+    zassert_equal(stubs.queue_waits, 4);
+}
+
 static void *suite_setup(void)
 {
+    for (size_t i = 0; i < sizeof(uplink); i++)
+    {
+        uplink[i] = (uint8_t) (i * 7 + 1);
+    }
+
     for (size_t i = 0; i < LARGE_BODY_LEN; i++)
     {
         large_body[i] = 'a' + i % 26;
@@ -251,6 +484,7 @@ static void before(void *f)
     stubs_reset();
     memset(&server, 0, sizeof(server));
     server.sock = -1;
+    server.response = ok_response;
 }
 
 static void after(void *f)
