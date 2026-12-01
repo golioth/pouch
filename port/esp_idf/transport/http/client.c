@@ -38,7 +38,6 @@ enum sync_flag
     IN_USE_FLAG,
     SERVER_CERT_DOWNLOADED_BIT,
     POUCH_CERT_UPLOADED_BIT,
-    DOWNLINK_IN_PROGRESS,
     SYNC_FLAG_COUNT,
 };
 
@@ -53,8 +52,6 @@ static struct sync_context
     char url_buf[CONFIG_POUCH_HTTP_CLIENT_URL_BUF_SIZE];
 
     uint8_t scratch[CONFIG_POUCH_HTTP_SCRATCH_BUF_SIZE];
-
-    int64_t downlink_pos;
 } _sync_ctx;
 
 static void sync_context_init(struct sync_context *sync, struct mtls_credentials *mtls_creds)
@@ -267,54 +264,79 @@ static int upload_pouch_cert(struct sync_context *sync)
     return 0;
 }
 
-esp_err_t pouch_uplink_response_callback(esp_http_client_event_t *evt)
+static int receive_downlink(struct sync_context *sync)
 {
-    struct sync_context *sync = (struct sync_context *) evt->user_data;
-    int err = 0;
-
-    switch (evt->event_id)
+    int64_t content_len = esp_http_client_fetch_headers(sync->client);
+    if (0 > content_len)
     {
-        case HTTP_EVENT_ON_DATA:
-            if (false == pouch_atomic_test_and_set_bit(sync->flags, DOWNLINK_IN_PROGRESS))
-            {
-                /* This is the first downlink data */
-                err = pouch_downlink_start();
-                if (0 != err)
-                {
-                    ESP_LOGE(TAG, "Failed to open downlink: %i", err);
-                    return ESP_FAIL;
-                }
-            }
+        ESP_LOGE(TAG, "Failed to receive response headers: %d", (int) content_len);
+        return (-ESP_ERR_HTTP_EAGAIN == content_len) ? -ETIMEDOUT : client_errno(sync->client);
+    }
 
-            err = pouch_downlink_push(evt->data, evt->data_len);
+    int status_code = esp_http_client_get_status_code(sync->client);
+    if (!IN_RANGE(status_code, 200, 299))
+    {
+        ESP_LOGE(TAG, "Sync failed: %d", status_code);
+        return -EIO;
+    }
+
+    int err = 0;
+    bool started = false;
+    size_t downlink_len = 0;
+
+    while (true)
+    {
+        int len = esp_http_client_read(sync->client, (char *) sync->scratch, sizeof(sync->scratch));
+        if (0 > len)
+        {
+            ESP_LOGE(TAG, "Failed to read downlink: %d", len);
+            err = (-ESP_ERR_HTTP_EAGAIN == len) ? -ETIMEDOUT : client_errno(sync->client);
+            break;
+        }
+
+        if (0 == len)
+        {
+            if (false == esp_http_client_is_complete_data_received(sync->client))
+            {
+                ESP_LOGE(TAG, "Downlink incomplete after %zu bytes", downlink_len);
+                err = -EIO;
+            }
+            break;
+        }
+
+        if (false == started)
+        {
+            err = pouch_downlink_start();
             if (0 != err)
             {
-                ESP_LOGE(TAG, "Failed to push downlink data: %i", err);
-                return ESP_FAIL;
+                ESP_LOGE(TAG, "Failed to open downlink: %d", err);
+                break;
             }
+            started = true;
+        }
 
-            sync->downlink_pos += evt->data_len;
+        err = pouch_downlink_push(sync->scratch, len);
+        if (0 != err)
+        {
+            ESP_LOGE(TAG, "Failed to push downlink data: %d", err);
+            break;
+        }
+        downlink_len += len;
 
-            /* Feed the watchdog timer between each payload (required for chunked get) */
-            taskYIELD();
-            return err;
-
-        case HTTP_EVENT_DISCONNECTED:
-        case HTTP_EVENT_ERROR:
-            err = ESP_FAIL;
-            /* falls through */
-        case HTTP_EVENT_ON_FINISH:
-
-            if (true == pouch_atomic_test_and_clear_bit(sync->flags, DOWNLINK_IN_PROGRESS))
-            {
-                ESP_LOGI(TAG, "Received downlink");
-                pouch_downlink_finish();
-            }
-            return err;
-
-        default:
-            return err;
+        /* Feed the watchdog timer between each payload (required for chunked get) */
+        taskYIELD();
     }
+
+    if (true == started)
+    {
+        if (0 == err)
+        {
+            ESP_LOGI(TAG, "Received downlink: %zu bytes", downlink_len);
+        }
+        pouch_downlink_finish();
+    }
+
+    return err;
 }
 
 /* Returns with *buf_len > 0, or with *is_last set */
@@ -451,8 +473,7 @@ static int send_pouch_uplink(struct sync_context *sync)
         return err;
     }
 
-    sync->downlink_pos = 0;
-    sync->event_cb = pouch_uplink_response_callback;
+    sync->event_cb = NULL;
 
     err = init_request(sync, HTTP_PATH_POUCH, HTTP_METHOD_POST, NULL, 0);
     if (0 != err)
@@ -475,30 +496,15 @@ static int send_pouch_uplink(struct sync_context *sync)
         goto finish_and_return;
     }
 
-    ret = esp_http_client_perform(sync->client);
-    if (ESP_OK != ret)
+    err = receive_downlink(sync);
+    if (0 != err)
     {
-        ESP_LOGE(TAG, "Failed to perform downlink: %s", esp_err_to_name(ret));
-        err = client_errno(sync->client);
         goto finish_and_return;
     }
 
-    int status_code = esp_http_client_get_status_code(sync->client);
-
-    if (!IN_RANGE(status_code, 200, 299))
-    {
-        ESP_LOGE(TAG, "Sync failed: %d", status_code);
-        err = -EIO;
-        goto finish_and_return;
-    }
-    else
-    {
-        ESP_LOGI(TAG, "Sync successful: %d", status_code);
-    }
+    ESP_LOGI(TAG, "Sync successful");
 
     esp_http_client_close(sync->client);
-
-    err = 0;
 
 finish_and_return:
     pouch_uplink_pouch_close();
@@ -520,6 +526,11 @@ esp_err_t event_handler_proxy(esp_http_client_event_t *evt)
     }
 
     struct sync_context *sync = (struct sync_context *) evt->user_data;
+    if (NULL == sync->event_cb)
+    {
+        return ESP_OK;
+    }
+
     return sync->event_cb(evt);
 }
 
