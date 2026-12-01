@@ -51,6 +51,7 @@ static struct sync_context
     struct http_request *req;
 
     uint32_t rcv_offset;
+    int response_err;
 
     uint8_t recv_buf[CONFIG_POUCH_HTTP_RCV_BUF_SIZE];
     uint8_t scratch[CONFIG_POUCH_HTTP_SCRATCH_BUF_SIZE];
@@ -168,7 +169,8 @@ static int pouch_http_response_callback(struct http_response *rsp,
     if (!IN_RANGE(rsp->http_status_code, 200, 299))
     {
         LOG_ERR("HTTP request failed: %u", rsp->http_status_code);
-        return -EINVAL;
+        ctx->response_err = -EINVAL;
+        return ctx->response_err;
     }
 
     if (false == atomic_test_and_set_bit(client_flags, FLAG_DOWNLINK_STARTED))
@@ -177,7 +179,8 @@ static int pouch_http_response_callback(struct http_response *rsp,
         if (err)
         {
             LOG_ERR("Failed to open downlink: %d", err);
-            return err;
+            ctx->response_err = err;
+            return ctx->response_err;
         }
     }
 
@@ -185,7 +188,8 @@ static int pouch_http_response_callback(struct http_response *rsp,
     if (err)
     {
         LOG_ERR("Downlink failed: %d", err);
-        return err;
+        ctx->response_err = err;
+        return ctx->response_err;
     }
 
     ctx->rcv_offset += rsp->body_frag_len;
@@ -554,6 +558,7 @@ static int send_pouch_uplink(struct sync_context *sync)
 
     sync->rcv_offset = 0;
     atomic_clear_bit(client_flags, FLAG_DOWNLINK_STARTED);
+    sync->response_err = 0;
 
     struct http_request req = {
         .method = HTTP_POST,
@@ -572,6 +577,15 @@ static int send_pouch_uplink(struct sync_context *sync)
     };
 
     int ret = http_client_req(_sock, &req, HTTP_TIMEOUT_MS, sync);
+
+    /* http_client_req() ignores the result of the HTTP_DATA_FINAL callback and reports a failed
+     * HTTP_DATA_MORE callback as -ECONNABORTED.
+     */
+    if (0 != sync->response_err)
+    {
+        ret = sync->response_err;
+    }
+
     if (ret < 0)
     {
         LOG_ERR("Failed to send HTTP request: %d", ret);
