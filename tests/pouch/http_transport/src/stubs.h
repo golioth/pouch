@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -33,8 +34,20 @@ struct stubs
     int uplink_finishes;
     int downlink_starts;
     int downlink_finishes;
+
+    int downlink_start_err;
+    int downlink_pushes;
+    /* Reject the nonempty fragment that reaches push_err_at. */
+    int push_err;
+    size_t push_err_at;
+    size_t push_failed_at;
+    int pushes_after_err;
+    bool downlink_open;
+    uint8_t downlink[64];
+    size_t downlink_len;
 };
 
 extern struct stubs stubs;
+extern struct k_sem downlink_fragment_received;
 
 void stubs_reset(void);
