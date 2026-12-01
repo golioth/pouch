@@ -1,7 +1,8 @@
 # Unit Tests for Pouch ESP-IDF Port
 
 Run unit tests for the Pouch port functions used by ESP-IDF. This covers
-both the ESP-IDF and FreeRTOS port implementations.
+the ESP-IDF and FreeRTOS port implementations and the ESP-IDF HTTP
+client transport.
 
 ## Run on ESP32s3
 
