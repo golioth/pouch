@@ -153,10 +153,13 @@ def _provision_hardware(device_object, creds_dir):
 def dut(request, device_object, creds_dir, creds):
     device_object.initialize_log_files(request.node.name)
 
+    is_hardware = device_object.device_config.platform not in _SIMULATOR_PLATFORMS
+    if is_hardware and not device_object.device_config.serial_configs[0].port:
+        pytest.fail("Credential upload needs a serial port for the device console")
+
     device_object.launch()
 
-    platform = device_object.device_config.platform
-    if platform not in _SIMULATOR_PLATFORMS:
+    if is_hardware:
         _provision_hardware(device_object, creds_dir)
 
     logger.info("Waiting for device to boot and load credentials")
