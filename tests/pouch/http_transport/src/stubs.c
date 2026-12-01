@@ -34,29 +34,35 @@ int pouch_uplink_start(void)
 
 int pouch_uplink_pouch_open(void)
 {
+    stubs.pouch_opens++;
     return 0;
 }
 
 int pouch_uplink_pouch_close(void)
 {
+    stubs.pouch_closes++;
     return 0;
 }
 
 int pouch_wait_for_queue(pouch_timeout_t timeout)
 {
+    stubs.queue_waits++;
     return 0;
 }
 
 enum pouch_result pouch_uplink_fill(uint8_t *dst, size_t *dst_len)
 {
-    static const char uplink[] = "uplink";
+    zassert_true(stubs.step < stubs.step_count, "fill called after the last step");
 
-    zassert_true(sizeof(uplink) - 1 <= *dst_len);
+    const struct fill_step *step = &stubs.steps[stubs.step++];
 
-    memcpy(dst, uplink, sizeof(uplink) - 1);
-    *dst_len = sizeof(uplink) - 1;
+    zassert_true(step->len <= *dst_len, "fill step larger than the buffer");
 
-    return POUCH_NO_MORE_DATA;
+    memcpy(dst, stubs.uplink + stubs.uplink_off, step->len);
+    stubs.uplink_off += step->len;
+    *dst_len = step->len;
+
+    return step->res;
 }
 
 void pouch_uplink_finish(void) {}
