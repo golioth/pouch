@@ -16,7 +16,7 @@ LOG_MODULE_REGISTER(fw_update);
 
 #include <golioth/ota.h>
 
-#include <app_version.h>
+#include <zephyr/app_version.h>
 
 static struct flash_img_context flash_context;
 

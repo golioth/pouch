@@ -20,7 +20,7 @@ LOG_MODULE_REGISTER(main);
 
 #include <golioth/settings_callbacks.h>
 
-#include <app_version.h>
+#include <zephyr/app_version.h>
 
 static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET_OR(DT_ALIAS(led0), gpios, {});
 static const struct gpio_dt_spec button = GPIO_DT_SPEC_GET_OR(DT_ALIAS(sw0), gpios, {});
