@@ -130,12 +130,19 @@ static int pouch_coap_block2_request(struct coap_packet *resp,
                                      uint8_t token_len,
                                      uint8_t method,
                                      const char *path,
+                                     int content_format,
                                      struct coap_block_context *blk_ctx)
 {
     struct coap_packet req;
     int ret;
 
-    ret = pouch_coap_build_request(&req, method, token, token_len, coap_next_id(), path, -1);
+    ret = pouch_coap_build_request(&req,
+                                   method,
+                                   token,
+                                   token_len,
+                                   coap_next_id(),
+                                   path,
+                                   content_format);
     if (ret < 0)
     {
         LOG_ERR("Failed to build Block2 request: %d", ret);
@@ -212,7 +219,13 @@ static int pouch_coap_block2_fetch_remaining(const char *path,
         bool has_more;
         int ret;
 
-        ret = pouch_coap_block2_request(&resp, token, token_len, COAP_METHOD_POST, path, blk_ctx);
+        ret = pouch_coap_block2_request(&resp,
+                                        token,
+                                        token_len,
+                                        COAP_METHOD_POST,
+                                        path,
+                                        COAP_CONTENT_FORMAT_APP_OCTET_STREAM,
+                                        blk_ctx);
         if (ret < 0)
         {
             return ret;
@@ -277,6 +290,7 @@ int pouch_coap_blockwise_get(const char *path, uint8_t *buf, size_t buf_size, si
                                         COAP_TOKEN_MAX_LEN,
                                         COAP_METHOD_GET,
                                         path,
+                                        -1,
                                         &blk_ctx);
         if (ret < 0)
         {
