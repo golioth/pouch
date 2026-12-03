@@ -10,4 +10,6 @@ tests:
     platform_allow:
       - native_sim
     harness: pytest
-    tags: serial uart
+    tags:
+      - serial
+      - uart
