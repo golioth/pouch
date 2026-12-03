@@ -10,4 +10,8 @@ tests:
     platform_allow:
       - native_sim
     harness: pytest
-    tags: mcumgr serial uart smp
+    tags:
+      - mcumgr
+      - serial
+      - uart
+      - smp
