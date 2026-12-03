@@ -162,7 +162,9 @@ class NativeParallelBinaryRunner(ZephyrBinaryRunner):
     @cached_property
     def domain(self) -> Domain:
         return next(
-            d for d in self.domains_all if d.build_dir == self.build_conf.build_dir
+            d
+            for d in self.domains_all
+            if Path(d.build_dir) == Path(self.build_conf.build_dir)
         )
 
     @cached_property

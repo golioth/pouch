@@ -174,7 +174,9 @@ class BsimBinaryRunnerBase(ZephyrBinaryRunner):
     @cached_property
     def domain(self) -> Domain:
         return next(
-            d for d in self.domains_all if d.build_dir == self.build_conf.build_dir
+            d
+            for d in self.domains_all
+            if Path(d.build_dir) == Path(self.build_conf.build_dir)
         )
 
     @cached_property
@@ -186,7 +188,9 @@ class BsimBinaryRunnerBase(ZephyrBinaryRunner):
         return foreground_domain
 
     def is_default_domain(self) -> bool:
-        return self.domains.get_default_domain().build_dir == self.build_conf.build_dir
+        return Path(self.domains.get_default_domain().build_dir) == Path(
+            self.build_conf.build_dir
+        )
 
     @contextmanager
     def run_background_domains(self):
