@@ -14,12 +14,12 @@
 #include "scan.h"
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(custom_scan, LOG_LEVEL_DBG);
+LOG_MODULE_REGISTER(custom_scan, CONFIG_POUCH_GATEWAY_GATT_LOG_LEVEL);
 
 static inline bool version_is_compatible(const struct pouch_gatt_adv_data *adv_data)
 {
     uint8_t self_ver =
-        adv_data->version & POUCH_GATT_ADV_VERSION_SELF_MASK >> POUCH_GATT_ADV_VERSION_SELF_SHIFT;
+        (adv_data->version & POUCH_GATT_ADV_VERSION_SELF_MASK) >> POUCH_GATT_ADV_VERSION_SELF_SHIFT;
 
     return POUCH_GATT_VERSION == self_ver;
 }
@@ -39,6 +39,7 @@ struct tf_data
 };
 
 static const struct bt_uuid_16 golioth_svc_uuid_16 = BT_UUID_INIT_16(POUCH_GATT_UUID_SVC_VAL_16);
+static const char golioth_name[] = "Golioth";
 
 static bool data_cb(struct bt_data *data, void *user_data)
 {
@@ -48,7 +49,8 @@ static bool data_cb(struct bt_data *data, void *user_data)
     {
         case BT_DATA_NAME_COMPLETE:
         {
-            if (!strncmp(data->data, "Golioth", data->data_len))
+            if (data->data_len == sizeof(golioth_name) - 1
+                && memcmp(data->data, golioth_name, data->data_len) == 0)
             {
                 tf->name_is_golioth = true;
             }
