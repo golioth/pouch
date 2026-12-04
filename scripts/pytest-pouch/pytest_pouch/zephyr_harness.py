@@ -21,6 +21,11 @@ _SIMULATOR_PLATFORMS = {
     "nrf52_bsim/native",
 }
 
+_CREDENTIALS_CHECK_PATTERN = (
+    "Credentials loaded|Failed to load (certificate|private key)"
+)
+_SMPMGR_ATTEMPTS = 3
+
 
 def _read_kconfig_value(config_path: Path, key: str) -> str | None:
     """Read a string Kconfig value from a Zephyr build's ``.config``."""
@@ -92,60 +97,70 @@ def fw_update_package(request, device_object) -> str | None:
     return _read_kconfig_value(config_path, "CONFIG_EXAMPLE_FW_UPDATE_COMPONENT")
 
 
+def _smpmgr(serial_port, *args):
+    """Run smpmgr on the console port, retrying failed attempts."""
+    for attempt in range(1, _SMPMGR_ATTEMPTS + 1):
+        result = subprocess.run(["smpmgr", "--port", serial_port, *args], check=False)
+        if result.returncode == 0:
+            return
+        if attempt == _SMPMGR_ATTEMPTS:
+            result.check_returncode()
+        logger.warning("smpmgr failed (attempt %d of %d)", attempt, _SMPMGR_ATTEMPTS)
+        time.sleep(1)
+
+
 def _upload_credentials(serial_port, creds_dir):
     logger.info("Uploading Pouch/HTTP credentials via smpmgr")
     for local_name, remote_path in [
         ("crt.der", "/lfs1/credentials/crt.der"),
         ("key.der", "/lfs1/credentials/key.der"),
     ]:
-        subprocess.run(
-            [
-                "smpmgr",
-                "--port",
-                serial_port,
-                "--mtu",
-                "128",
-                "file",
-                "upload",
-                str(creds_dir / local_name),
-                remote_path,
-            ],
-            check=True,
+        _smpmgr(
+            serial_port,
+            "--mtu",
+            "128",
+            "file",
+            "upload",
+            str(creds_dir / local_name),
+            remote_path,
         )
 
         logger.info("Uploaded %s -> %s", local_name, remote_path)
 
 
 def _provision_hardware(device_object, creds_dir):
+    """Upload the credentials to the launched device and reboot it."""
     serial_port = device_object.device_config.serial_configs[0].port
-    build_dir = device_object.device_config.build_dir
 
-    logger.info("Flashing firmware")
-    flash_cmd = ["west", "flash", "--no-rebuild", "-d", str(build_dir)]
+    logger.info("Waiting for the application to start")
+    device_object.readlines_until(regex=_CREDENTIALS_CHECK_PATTERN, timeout=60.0)
 
-    west_flash_extra_args = device_object.device_config.west_flash_extra_args
-    if west_flash_extra_args:
-        flash_cmd.extend(["--", *west_flash_extra_args])
-
-    subprocess.run(flash_cmd, check=True)
-
-    logger.info("Waiting for device to boot")
-    time.sleep(15)
+    # smpmgr needs the console port to itself. Closing the port can end
+    # twister's reader thread, so a new reader starts with the connection.
+    device_object.disconnect()
+    device_object.stop_reader()
+    device_object.clear_buffer()
 
     _upload_credentials(serial_port, creds_dir)
+    logger.info("Resetting device")
+    _smpmgr(serial_port, "os", "reset")
 
-    # Device needs reboot; we rely on device_object.launch()
+    device_object.start_reader()
+    device_object.connect()
 
 
 @pytest.fixture(scope="module")
 def dut(request, device_object, creds_dir, creds):
     device_object.initialize_log_files(request.node.name)
 
-    platform = device_object.device_config.platform
-    if platform not in _SIMULATOR_PLATFORMS:
-        _provision_hardware(device_object, creds_dir)
+    is_hardware = device_object.device_config.platform not in _SIMULATOR_PLATFORMS
+    if is_hardware and not device_object.device_config.serial_configs[0].port:
+        pytest.fail("Credential upload needs a serial port for the device console")
 
     device_object.launch()
+
+    if is_hardware:
+        _provision_hardware(device_object, creds_dir)
 
     logger.info("Waiting for device to boot and load credentials")
     device_object.readlines_until(regex="Credentials loaded", timeout=60.0)
