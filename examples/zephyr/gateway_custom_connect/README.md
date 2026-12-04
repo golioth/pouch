@@ -27,7 +27,7 @@ with a delay of 5 seconds between them:
 The example should be built with west:
 
 ```bash
-$ west build -b <board> samples/custom_connect
+$ west build -b <board> pouch/examples/zephyr/gateway_custom_connect/
 $ west flash
 ```
 
@@ -137,7 +137,7 @@ By default the frdm_rw612 will build with Ethernet support, but may
 instead be built with WiFi support:
 
 ```sh
-$ west build -p -b frdm_rw612 gateway -- -DEXTRA_CONF_FILE=boards/frdm_rw612_wifi.conf
+$ west build -p -b frdm_rw612 pouch/examples/zephyr/gateway_custom_connect/ -- -DEXTRA_CONF_FILE=boards/frdm_rw612_wifi.conf
 $ west flash
 ```
 
@@ -187,7 +187,7 @@ manifest, build and flash by changing the `SWD` switch (`SW2`) to
 west config manifest.file west-ncs.yml
 west update
 west patch apply
-west build -p -b thingy91x/nrf5340/cpuapp --sysbuild pouch/examples/zephyr/gateway/
+west build -p -b thingy91x/nrf5340/cpuapp --sysbuild pouch/examples/zephyr/gateway_custom_connect/
 west flash
 ```
 
@@ -213,6 +213,6 @@ manifest, build and flash by changing the `SWD` switch (`SW10`) to
 west config manifest.file west-ncs.yml
 west update
 west patch apply
-west build -p -b nrf9160dk/nrf52840 --sysbuild pouch/examples/zephyr/gateway/
+west build -p -b nrf9160dk/nrf52840 --sysbuild pouch/examples/zephyr/gateway_custom_connect/
 west flash
 ```
