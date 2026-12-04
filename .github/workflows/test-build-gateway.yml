@@ -34,6 +34,10 @@ jobs:
             target: nrf9160dk/nrf52840
             app: gateway
             sysbuild: true
+          - manifest: west-ncs.yml
+            target: nrf9160dk/nrf52840
+            app: gateway_custom_connect
+            sysbuild: true
           - manifest: west-zephyr.yml
             target: frdm_rw612
             artifact_suffix: -ethernet
