@@ -64,12 +64,17 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
     LOG_DBG("Disconnected (reason 0x%02x)", reason);
 
     default_conn = NULL;
+}
+
+static void recycled(void)
+{
     k_work_submit(&resume_work);
 }
 
 BT_CONN_CB_DEFINE(conn_callbacks) = {
     .connected = connected,
     .disconnected = disconnected,
+    .recycled = recycled,
 };
 
 static void auth_passkey_display(struct bt_conn *conn, unsigned int passkey)
