@@ -14,7 +14,7 @@
 #include "scan.h"
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(custom_scan, LOG_LEVEL_DBG);
+LOG_MODULE_REGISTER(custom_scan, CONFIG_POUCH_GATEWAY_GATT_LOG_LEVEL);
 
 static inline bool version_is_compatible(const struct pouch_gatt_adv_data *adv_data)
 {
