@@ -19,7 +19,7 @@ LOG_MODULE_REGISTER(custom_scan, LOG_LEVEL_DBG);
 static inline bool version_is_compatible(const struct pouch_gatt_adv_data *adv_data)
 {
     uint8_t self_ver =
-        adv_data->version & POUCH_GATT_ADV_VERSION_SELF_MASK >> POUCH_GATT_ADV_VERSION_SELF_SHIFT;
+        (adv_data->version & POUCH_GATT_ADV_VERSION_SELF_MASK) >> POUCH_GATT_ADV_VERSION_SELF_SHIFT;
 
     return POUCH_GATT_VERSION == self_ver;
 }
