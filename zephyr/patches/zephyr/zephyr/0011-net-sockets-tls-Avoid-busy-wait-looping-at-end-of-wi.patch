@@ -1,0 +1,36 @@
+From 60f89c8a003bc7fcc33a0c645d56c23b953dfac1 Mon Sep 17 00:00:00 2001
+From: Alberto Escolar Piedras <alberto.escolar.piedras@nordicsemi.no>
+Date: Thu, 23 Jul 2026 15:33:52 +0200
+Subject: [PATCH] net: sockets: tls: Avoid busy wait looping at end of with
+ timeout
+
+With timeouts that do not divide evenly by the tick, because of flooring
+when converting to ticks, there is a left over time in which the send/recv
+functions would zsock_poll with a 0 timeout, which would return
+immediately, and result in zsock_poll being called right again.
+Effectively busy wait looping until the timeout is indeed 0.
+
+Let's avoid this busy waiting by rounding up/ceiling the numberof ms to
+wait.
+
+Signed-off-by: Alberto Escolar Piedras <alberto.escolar.piedras@nordicsemi.no>
+---
+ subsys/net/lib/sockets/sockets_tls.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/subsys/net/lib/sockets/sockets_tls.c b/subsys/net/lib/sockets/sockets_tls.c
+index cc0d5c76fad..bd0c669bf50 100644
+--- a/subsys/net/lib/sockets/sockets_tls.c
++++ b/subsys/net/lib/sockets/sockets_tls.c
+@@ -908,7 +908,7 @@ static int timeout_to_ms(k_timeout_t *timeout)
+ 	} else if (K_TIMEOUT_EQ(*timeout, K_FOREVER)) {
+ 		return SYS_FOREVER_MS;
+ 	} else {
+-		return k_ticks_to_ms_floor32(timeout->ticks);
++		return k_ticks_to_ms_ceil32(timeout->ticks);
+ 	}
+ }
+ 
+-- 
+2.56.0
+
