@@ -36,12 +36,12 @@ config POUCH_ENCRYPTION_SAEAD
   select MBEDTLS_ASN1_PARSE_C
   select MBEDTLS_BASE64_C
   select MBEDTLS_PEM_PARSE_C
-  select MBEDTLS_PK_C
+  select MBEDTLS_PK_C if NRF_SECURITY
   select MBEDTLS_PK_PARSE_C
   select MBEDTLS_X509_CRT_PARSE_C
   select MBEDTLS_X509_USE_C
   # nRF Connect SDK only:
-  select MBEDTLS_X509_LIBRARY
+  select MBEDTLS_X509_LIBRARY if NRF_SECURITY
   select PSA_WANT_RSA_KEY_SIZE_4096 if NRF_SECURITY
   help
     Use a streaming AEAD encryption scheme for uplink Pouch transfers.
