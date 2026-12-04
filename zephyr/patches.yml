@@ -79,3 +79,11 @@ patches:
     date: 2026-09-28
     apply-command: >-
       bash -c 'if [ $(west config manifest.file) = "west-zephyr.yml" ]; then git am $@; fi' --
+  - path: zephyr/zephyr/0011-net-sockets-tls-Avoid-busy-wait-looping-at-end-of-wi.patch
+    sha256sum: 5a4cfdebb7341277d9f1d8266c256da2fb75d692c6490f7ebefeb9ab2f97327f
+    module: zephyr
+    author: Alberto Escolar Piedras
+    email: alberto.escolar.piedras@nordicsemi.no
+    date: 2026-07-23
+    apply-command: >-
+      bash -c 'if [ $(west config manifest.file) = "west-zephyr.yml" ]; then git am $@; fi' --
