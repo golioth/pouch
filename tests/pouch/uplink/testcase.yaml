@@ -7,3 +7,19 @@ tests:
       - native_sim
       - native_sim/native/64
     tags: test_framework
+    extra_configs:
+      - CONFIG_POUCH_ENCRYPTION_MOCK=y
+      # enough to exhaust the max stream ID:
+      - CONFIG_POUCH_BLOCK_COUNT=128
+  pouch.uplink.saead:
+    platform_allow:
+      - native_sim
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim
+      - native_sim/native/64
+    tags: test_framework
+    extra_configs:
+      - CONFIG_POUCH_ENCRYPTION_MOCK=n
+      - CONFIG_POUCH_ENCRYPTION_CHACHA20_POLY1305=y
+      - CONFIG_POUCH_VALIDATE_SERVER_CERT=n

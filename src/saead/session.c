@@ -31,7 +31,7 @@ POUCH_LOG_REGISTER(saead_session, CONFIG_POUCH_COMMON_LOG_LEVEL);
 
 void session_end(struct session *session)
 {
-    if (!pouch_atomic_test_and_clear_bit(session->flags, SESSION_ACTIVE))
+    if (!pouch_atomic_test_and_clear_bit(session->flags, SAEAD_SESSION_ACTIVE))
     {
         return;
     }
@@ -176,7 +176,7 @@ exit:
 
 int session_pouch_start(struct session *session, pouch_id_t pouch_id)
 {
-    if (!pouch_atomic_test_bit(session->flags, SESSION_ACTIVE))
+    if (!pouch_atomic_test_bit(session->flags, SAEAD_SESSION_ACTIVE))
     {
         return -EBUSY;
     }
@@ -184,7 +184,7 @@ int session_pouch_start(struct session *session, pouch_id_t pouch_id)
     session->pouch.id = pouch_id;
     session->pouch.block_index = 0;
 
-    pouch_atomic_set_bit(session->flags, SESSION_POUCH_OPEN);
+    pouch_atomic_set_bit(session->flags, SAEAD_SESSION_POUCH_OPEN);
 
     return 0;
 }
@@ -201,13 +201,13 @@ static void nonce_generate(const struct session *session,
 
 static bool pouch_is_open(const struct session *session)
 {
-    if (!pouch_atomic_test_bit(session->flags, SESSION_ACTIVE))
+    if (!pouch_atomic_test_bit(session->flags, SAEAD_SESSION_ACTIVE))
     {
         POUCH_LOG_ERR("Not in a session");
         return false;
     }
 
-    if (!pouch_atomic_test_bit(session->flags, SESSION_POUCH_OPEN))
+    if (!pouch_atomic_test_bit(session->flags, SAEAD_SESSION_POUCH_OPEN))
     {
         POUCH_LOG_ERR("Pouch has been closed");
         return false;
@@ -216,18 +216,13 @@ static bool pouch_is_open(const struct session *session)
     return true;
 }
 
-struct pouch_buf *session_encrypt_block(struct session *session, struct pouch_buf *block)
+int session_encrypt_block(struct session *session,
+                          struct pouch_buf *block,
+                          struct pouch_buf *encrypted)
 {
     if (!pouch_is_open(session))
     {
-        return NULL;
-    }
-
-    struct pouch_buf *encrypted = buf_alloc(MAX_CIPHERTEXT_BLOCK_SIZE);
-    if (encrypted == NULL)
-    {
-        POUCH_LOG_ERR("Couldn't allocate encrypted block");
-        return NULL;
+        return -EBUSY;
     }
 
     uint8_t nonce[NONCE_LEN];
@@ -243,15 +238,13 @@ struct pouch_buf *session_encrypt_block(struct session *session, struct pouch_bu
     if (err)
     {
         POUCH_LOG_ERR("Failed to read plaintext length: %d", err);
-        buf_free(encrypted);
-        return NULL;
+        return -EIO;
     }
 
     if (plaintext_len != pouch_bufview_available(&plaintext))
     {
         POUCH_LOG_ERR("Invalid plaintext length: %u", (unsigned int) plaintext_len);
-        buf_free(encrypted);
-        return NULL;
+        return -EIO;
     }
 
     size_t encrypted_len = plaintext_len + AUTH_TAG_LEN;
@@ -274,29 +267,27 @@ struct pouch_buf *session_encrypt_block(struct session *session, struct pouch_bu
     if (status != PSA_SUCCESS)
     {
         POUCH_LOG_ERR("Couldn't encrypt: %d", (int) status);
-        buf_free(encrypted);
-        return NULL;
+        return -EIO;
     }
 
     if (ciphertext_len != encrypted_len)
     {
         POUCH_LOG_ERR("Unexpected length");
-        buf_free(encrypted);
-        return NULL;
+        return -EIO;
     }
 
     if (session->pouch.block_index == UINT16_MAX)
     {
         // This pouch is now full, and we shouldn't accept any more blocks for it.
-        pouch_atomic_clear_bit(session->flags, SESSION_POUCH_OPEN);
-        return encrypted;
+        pouch_atomic_clear_bit(session->flags, SAEAD_SESSION_POUCH_OPEN);
+        return 0;
     }
 
     // prepare for the next block:
     memcpy(&session->pouch.ad, &ciphertext[plaintext_len], AUTH_TAG_LEN);
     session->pouch.block_index++;
 
-    return encrypted;
+    return 0;
 }
 
 struct pouch_buf *session_block_buf_alloc(void)
@@ -366,7 +357,7 @@ int session_decrypt_block(struct session *session,
     if (session->pouch.block_index == UINT16_MAX)
     {
         // This pouch is now full, and we can't add any more blocks to it.
-        pouch_atomic_clear_bit(session->flags, SESSION_POUCH_OPEN);
+        pouch_atomic_clear_bit(session->flags, SAEAD_SESSION_POUCH_OPEN);
         return 0;
     }
 
@@ -374,7 +365,7 @@ int session_decrypt_block(struct session *session,
     pouch_bufview_memcpy(&ciphertext, &session->pouch.ad, AUTH_TAG_LEN);
     session->pouch.block_index++;
 
-    pouch_atomic_set_bit(session->flags, SESSION_VALID);
+    pouch_atomic_set_bit(session->flags, SAEAD_SESSION_VALID);
 
     return 0;
 }
@@ -384,7 +375,7 @@ int session_match(const struct session *session,
                   uint8_t max_block_size_log,
                   psa_algorithm_t algorithm)
 {
-    if (!pouch_atomic_test_bit(session->flags, SESSION_VALID))
+    if (!pouch_atomic_test_bit(session->flags, SAEAD_SESSION_VALID))
     {
         // session ID and parameters are unset.
         return 0;

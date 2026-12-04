@@ -211,12 +211,23 @@ ZTEST(uplink, test_pull_no_data)
 {
     transport_session_start();
 
-    uint8_t *buf;
-    size_t len = read_data(&buf, CONFIG_POUCH_BLOCK_SIZE);
+    uint8_t buf[CONFIG_POUCH_BLOCK_SIZE];
+    size_t len = sizeof(buf);
+    zassert_equal(transport_pull_data(buf, &len), POUCH_MORE_DATA);
     zassert_equal(len, 0, "expected to read 0 bytes, got %d", len);
+}
 
-    // let processing run:
+ZTEST(uplink, test_pull_no_data_after_close)
+{
+    transport_session_start();
+
+    // let automatic close processing run:
     k_sleep(K_MSEC(1));
+
+    uint8_t buf[CONFIG_POUCH_BLOCK_SIZE];
+    size_t len = sizeof(buf);
+    zassert_equal(transport_pull_data(buf, &len), POUCH_NO_MORE_DATA);
+    zassert_equal(len, 0, "expected to read 0 bytes, got %d", len);
 }
 
 ZTEST(uplink, test_pull_partial)

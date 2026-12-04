@@ -24,6 +24,8 @@ struct pouch_buf
 
 POUCH_STATIC_ASSERT(sizeof(struct pouch_buf) == POUCH_BUF_OVERHEAD,
                     "Invalid overhead in pouch buf");
+POUCH_STATIC_ASSERT(_Alignof(size_t) >= _Alignof(pouch_slist_node_t),
+                    "POUCH_BUF_DEFINE storage is under-aligned on this platform");
 
 void buf_write(struct pouch_buf *buf, const uint8_t *data, size_t len)
 {
