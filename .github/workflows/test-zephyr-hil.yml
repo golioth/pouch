@@ -82,6 +82,10 @@ jobs:
             -r pouch/requirements-ci-zephyr.txt \
             --require-hashes
 
+      - name: Fetch Binary Blobs
+        if: inputs.hil_board == 'frdm_rw612'
+        run: west blobs fetch -a -l 'rw61x/' hal_nxp
+
       - name: Build firmware
         shell: bash
         run: |
@@ -255,6 +259,8 @@ jobs:
         env:
           hil_board: ${{ inputs.hil_board }}
           scenario: ${{ matrix.scenario }}
+          WIFI_SSID: ${{ secrets[format('{0}_WIFI_SSID', runner.name)] }}
+          WIFI_PSK: ${{ secrets[format('{0}_WIFI_PSK', runner.name)] }}
         run: |
           source /opt/credentials/runner_env.sh
           export PATH=$PATH:/opt/SEGGER/JLink
