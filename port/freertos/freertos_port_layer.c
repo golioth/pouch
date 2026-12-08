@@ -513,6 +513,8 @@ static StaticSemaphore_t dwork_mutex_buf;
 #define DWORK_QUEUED BIT(0)
 /* Waiting for its delay to end */
 #define DWORK_DELAYED BIT(1)
+/* dwork_queue holds an entry for the work that the work thread has not read yet */
+#define DWORK_IN_QUEUE BIT(2)
 
 static void dwork_lock(void)
 {
@@ -538,9 +540,14 @@ static int dwork_submit(pouch_work_delayable_t *dwork)
         return 0;
     }
 
-    if (xQueueSend(dwork_queue, &dwork, 0) != pdTRUE)
+    if (0 == (dwork->flags & DWORK_IN_QUEUE))
     {
-        return -ENOMEM;
+        if (xQueueSend(dwork_queue, &dwork, 0) != pdTRUE)
+        {
+            return -ENOMEM;
+        }
+
+        dwork->flags |= DWORK_IN_QUEUE;
     }
 
     dwork->flags |= DWORK_QUEUED;
@@ -597,6 +604,8 @@ static void dwork_task_fn(void *param)
 
             /* An entry is only a hint: the timer may have been stopped or restarted since it
              * expired, or the work cancelled */
+            dwork->flags &= ~DWORK_IN_QUEUE;
+
             pouch_work_delayable_handler_t handler = dwork->handler;
 
             if (0 != (dwork->flags & DWORK_QUEUED))
@@ -671,6 +680,7 @@ void pouch_work_delayable_init(pouch_work_delayable_t *dwork,
     {
         /* Already initialized, stop and reuse it */
         xTimerStop(dwork->timer, portMAX_DELAY);
+        dwork->flags &= DWORK_IN_QUEUE;
     }
     else
     {
@@ -681,10 +691,10 @@ void pouch_work_delayable_init(pouch_work_delayable_t *dwork,
                                           delayable_work_timer_cb,
                                           &dwork->timer_buf);
         configASSERT(NULL != dwork->timer);
+        dwork->flags = 0;
     }
 
     dwork->handler = handler;
-    dwork->flags = 0;
 
     dwork_unlock();
 }
@@ -726,7 +736,7 @@ void pouch_work_cancel_delayable(pouch_work_delayable_t *dwork)
 {
     dwork_lock();
     dwork_unschedule(dwork);
-    dwork->flags = 0;
+    dwork->flags &= DWORK_IN_QUEUE;
     dwork_unlock();
 }
 

@@ -288,6 +288,33 @@ void test_delayable_work_schedule_after_delay_ended(void)
     pouch_work_cancel_delayable(&ctx.dwork);
 }
 
+/* The handler of `busy` keeps the work thread while the work is submitted and cancelled */
+void test_delayable_work_cancel_resubmit(void)
+{
+    static struct test_dwork_ctx busy = {.call_count = 0};
+    static struct test_dwork_ctx ctx = {.call_count = 0};
+    int failed = 0;
+
+    pouch_work_delayable_init(&busy.dwork, test_dwork_slow_handler);
+    pouch_work_delayable_init(&ctx.dwork, test_dwork_handler);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&busy.dwork, POUCH_NO_WAIT));
+    vTaskDelay(pdMS_TO_TICKS(10));
+    TEST_ASSERT_EQUAL_INT(1, busy.call_count);
+
+    for (int i = 0; i < 20; i++)
+    {
+        failed += (0 != pouch_work_schedule(&ctx.dwork, POUCH_NO_WAIT));
+        pouch_work_cancel_delayable(&ctx.dwork);
+    }
+
+    TEST_ASSERT_EQUAL_INT(0, failed);
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_NO_WAIT));
+
+    vTaskDelay(pdMS_TO_TICKS(200));
+    TEST_ASSERT_EQUAL_INT(1, ctx.call_count);
+}
+
 TEST_CASE("Delayable Work", "[pouch][dwork]")
 {
     RUN_TEST(test_delayable_work_init);
@@ -304,4 +331,5 @@ TEST_CASE("Delayable Work", "[pouch][dwork]")
     RUN_TEST(test_delayable_work_reschedule_after_delay_ended);
     RUN_TEST(test_delayable_work_schedule_while_queued);
     RUN_TEST(test_delayable_work_schedule_after_delay_ended);
+    RUN_TEST(test_delayable_work_cancel_resubmit);
 }
