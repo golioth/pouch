@@ -16,17 +16,16 @@ pytestmark = pytest.mark.anyio
 
 OTA_DEFAULT_TIMEOUT_S = 60.0
 OTA_DOWNLINK_TIMEOUT_S = 120.0
-OTA_DOWNLOAD_TIMEOUT_S = 180.0
 OTA_REBOOT_TIMEOUT_S = 180.0
 
 
 @pytest.mark.ota_mode("dummy")
-async def test_ota_sha256(dut: DeviceAdapter, ota_update):
+async def test_ota_sha256(dut: DeviceAdapter, ota_update, ota_download_timeout):
     expected_sha256 = ota_update
 
     logger.info("Waiting for OTA download, expected SHA256=%s", expected_sha256)
     lines = dut.readlines_until(
-        regex=r"OTA computed SHA256: [0-9a-f]{64}", timeout=OTA_DOWNLOAD_TIMEOUT_S
+        regex=r"OTA computed SHA256: [0-9a-f]{64}", timeout=ota_download_timeout
     )
 
     actual_sha256 = None
@@ -51,6 +50,7 @@ async def test_ota_firmware_update(
     dut: DeviceAdapter,
     ota_update,
     fw_update_ver,
+    ota_download_timeout,
 ):
     dut.readlines_until(
         regex=".*Receiving Downlink entry on path.*", timeout=OTA_DOWNLINK_TIMEOUT_S
@@ -58,7 +58,7 @@ async def test_ota_firmware_update(
 
     dut.readlines_until(
         regex=".*fw_update: Rebooting to apply upgrade",
-        timeout=OTA_DOWNLOAD_TIMEOUT_S,
+        timeout=ota_download_timeout,
     )
 
     dut.readlines_until(
