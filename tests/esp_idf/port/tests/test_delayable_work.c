@@ -244,6 +244,50 @@ void test_delayable_work_reschedule_after_delay_ended(void)
     TEST_ASSERT_EQUAL_INT(2, ctx.call_count);
 }
 
+/* The handler of `busy` keeps the work thread for 100 ms */
+void test_delayable_work_schedule_while_queued(void)
+{
+    static struct test_dwork_ctx busy = {.call_count = 0};
+    static struct test_dwork_ctx ctx = {.call_count = 0};
+
+    pouch_work_delayable_init(&busy.dwork, test_dwork_slow_handler);
+    pouch_work_delayable_init(&ctx.dwork, test_dwork_handler);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&busy.dwork, POUCH_NO_WAIT));
+    vTaskDelay(pdMS_TO_TICKS(10));
+    TEST_ASSERT_EQUAL_INT(1, busy.call_count);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_NO_WAIT));
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(150)));
+
+    vTaskDelay(pdMS_TO_TICKS(300));
+    TEST_ASSERT_EQUAL_INT(1, ctx.call_count);
+
+    pouch_work_cancel_delayable(&ctx.dwork);
+}
+
+void test_delayable_work_schedule_after_delay_ended(void)
+{
+    static struct test_dwork_ctx busy = {.call_count = 0};
+    static struct test_dwork_ctx ctx = {.call_count = 0};
+
+    pouch_work_delayable_init(&busy.dwork, test_dwork_slow_handler);
+    pouch_work_delayable_init(&ctx.dwork, test_dwork_handler);
+
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&busy.dwork, POUCH_NO_WAIT));
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(20)));
+
+    /* The delay has ended, but the work thread is still busy */
+    vTaskDelay(pdMS_TO_TICKS(50));
+    TEST_ASSERT_EQUAL_INT(0, ctx.call_count);
+    TEST_ASSERT_EQUAL_INT(0, pouch_work_schedule(&ctx.dwork, POUCH_MSEC(150)));
+
+    vTaskDelay(pdMS_TO_TICKS(350));
+    TEST_ASSERT_EQUAL_INT(1, ctx.call_count);
+
+    pouch_work_cancel_delayable(&ctx.dwork);
+}
+
 TEST_CASE("Delayable Work", "[pouch][dwork]")
 {
     RUN_TEST(test_delayable_work_init);
@@ -258,4 +302,6 @@ TEST_CASE("Delayable Work", "[pouch][dwork]")
     RUN_TEST(test_delayable_work_stale_expiry_after_reschedule);
     RUN_TEST(test_delayable_work_stale_expiry_after_cancel);
     RUN_TEST(test_delayable_work_reschedule_after_delay_ended);
+    RUN_TEST(test_delayable_work_schedule_while_queued);
+    RUN_TEST(test_delayable_work_schedule_after_delay_ended);
 }

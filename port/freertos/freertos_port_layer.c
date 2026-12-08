@@ -696,8 +696,8 @@ int pouch_work_schedule(pouch_work_delayable_t *dwork, pouch_timeout_t delay)
     dwork_lock();
     dwork_expire(dwork);
 
-    /* Already delayed work is left alone */
-    if (0 == (dwork->flags & DWORK_DELAYED))
+    /* Already queued or delayed work is left alone */
+    if (0 == (dwork->flags & (DWORK_QUEUED | DWORK_DELAYED)))
     {
         ret = dwork_schedule(dwork, delay);
     }
