@@ -35,3 +35,4 @@ add_subdirectory_ifdef(CONFIG_SM_CARRIER ${ZEPHYR_NCS_SERIAL_MODEM_MODULE_DIR}/a
 zephyr_include_directories(${ZEPHYR_NCS_SERIAL_MODEM_MODULE_DIR}/app/src)
 
 include(${ZEPHYR_NCS_SERIAL_MODEM_MODULE_DIR}/app/cmake/sm_version.cmake)
+add_dependencies(app generate_version_header)
