@@ -60,6 +60,13 @@ def pytest_addoption(parser):
         help="OTA package name for the firmware update artifact (required for OTA tests)",
     )
 
+    parser.addoption(
+        "--ota-download-timeout",
+        type=float,
+        default=180.0,
+        help="Seconds to wait for the OTA download on the device",
+    )
+
     mode_values_str = ", ".join(
         f"'{mode}' ({desc})" for mode, desc in _OTA_MODES.items()
     )
@@ -121,6 +128,11 @@ def pytest_collection_modifyitems(config, items):
 @pytest.fixture(scope="session")
 def anyio_backend():
     return "trio"
+
+
+@pytest.fixture(scope="session")
+def ota_download_timeout(request) -> float:
+    return request.config.getoption("--ota-download-timeout")
 
 
 @pytest.fixture(scope="module")
