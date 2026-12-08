@@ -47,6 +47,13 @@ on:
         required: false
         type: string
         default: coaps://coap.golioth.io
+      gateway_board:
+        description: >-
+          Self-hosted runner label for the board running the BLE gateway
+          (only frdm_rw612; firmware comes from the calling run's gateway build)
+        required: false
+        type: string
+        default: ""
 
 jobs:
   build:
@@ -177,6 +184,8 @@ jobs:
     runs-on:
       - is_active
       - has_${{ inputs.hil_board }}
+      # The gateway board if there is one, else the DUT board once more
+      - has_${{ inputs.gateway_board || inputs.hil_board }}
 
     timeout-minutes: 30
 
@@ -235,6 +244,8 @@ jobs:
         env:
           scenario: ${{ matrix.scenario }}
         run: |
+          rm -rf reports
+
           # Build artifacts
           tar -xvf test_artifacts_${{ inputs.hil_board }}.tar
 
@@ -254,10 +265,42 @@ jobs:
             exit 1
           fi
 
+      - name: Download gateway firmware
+        if: inputs.gateway_board == 'frdm_rw612'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gateway-frdm_rw612-ethernet
+          path: gateway-frdm_rw612
+
+      - name: Flash gateway firmware to frdm_rw612
+        if: inputs.gateway_board == 'frdm_rw612'
+        shell: bash
+        run: |
+          source /opt/credentials/runner_env.sh
+          pouch/scripts/ci/frdm_rw612_jlink "${CI_FRDM_RW612_SNR:?is not set}" \
+            flash gateway-frdm_rw612/zephyr.hex
+
+      - name: Recover DUT
+        if: inputs.gateway_board != ''
+        shell: bash
+        env:
+          hil_board: ${{ inputs.hil_board }}
+        run: |
+          source /opt/credentials/runner_env.sh
+          SNR_VAR=CI_${hil_board^^}_SNR
+
+          if [ -z "${!SNR_VAR}" ]; then
+            echo "Runner environment variable '$SNR_VAR' is not set"
+            exit 1
+          fi
+
+          nrfutil device recover --serial-number "${!SNR_VAR}"
+
       - name: Run HIL test
         shell: bash
         env:
           hil_board: ${{ inputs.hil_board }}
+          gateway_board: ${{ inputs.gateway_board }}
           scenario: ${{ matrix.scenario }}
           WIFI_SSID: ${{ secrets[format('{0}_WIFI_SSID', runner.name)] }}
           WIFI_PSK: ${{ secrets[format('{0}_WIFI_PSK', runner.name)] }}
@@ -267,6 +310,24 @@ jobs:
 
           PORT_VAR=CI_${hil_board^^}_PORT
           SNR_VAR=CI_${hil_board^^}_SNR
+
+          GATEWAY_ARGS=()
+          if [ -n "$gateway_board" ]; then
+            if [ "$gateway_board" != frdm_rw612 ]; then
+              echo "::error::Unsupported gateway_board '$gateway_board'"
+              exit 1
+            fi
+            GW_PORT_VAR=CI_${gateway_board^^}_PORT
+            if [ -z "${!GW_PORT_VAR}" ]; then
+              echo "Runner environment variable '$GW_PORT_VAR' is not set"
+              exit 1
+            fi
+            mkdir -p reports
+            GATEWAY_ARGS=(
+              --pytest-args="--gateway-port=${!GW_PORT_VAR}"
+              --pytest-args="--gateway-log-file=$PWD/reports/gateway.log"
+            )
+          fi
 
           zephyr/scripts/twister                                        \
             -vv                                                         \
@@ -279,7 +340,8 @@ jobs:
             --west-flash="--dev-id=${!SNR_VAR}"                         \
             --pytest-args="--api-url=${{ inputs.api_url }}"             \
             --pytest-args="--api-key=${{ secrets[inputs.api_key_id] }}" \
-            --pytest-args="--generate-certs"
+            --pytest-args="--generate-certs"                            \
+            "${GATEWAY_ARGS[@]}"
 
       - name: Safe upload twister artifacts
         if: success() || failure()
@@ -310,6 +372,29 @@ jobs:
           secrets-json: ${{ toJson(secrets) }}
           name: ci-summary-zephyr-${{ inputs.hil_board }}-${{ matrix.scenario }}
           path: twister-out/zephyr-${{ inputs.hil_board }}-${{ matrix.scenario }}.xml
+
+      - name: Recover DUT after the run
+        if: always() && inputs.gateway_board != ''
+        shell: bash
+        env:
+          hil_board: ${{ inputs.hil_board }}
+        run: |
+          source /opt/credentials/runner_env.sh
+          SNR_VAR=CI_${hil_board^^}_SNR
+
+          if [ -z "${!SNR_VAR}" ]; then
+            echo "Runner environment variable '$SNR_VAR' is not set"
+            exit 1
+          fi
+
+          nrfutil device recover --serial-number "${!SNR_VAR}"
+
+      - name: Erase gateway flash
+        if: always() && inputs.gateway_board == 'frdm_rw612'
+        shell: bash
+        run: |
+          source /opt/credentials/runner_env.sh
+          pouch/scripts/ci/frdm_rw612_jlink "${CI_FRDM_RW612_SNR:?is not set}" erase
 
       - name: Power Off USB Hub
         if: always()
