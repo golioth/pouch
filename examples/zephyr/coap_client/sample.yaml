@@ -36,3 +36,21 @@ tests:
       - 'platform:frdm_rw612/rw612:CONFIG_EXAMPLE_FW_UPDATE_COMPONENT="hil_ota_frdm_rw612_coap_client"'
     platform_allow:
       - frdm_rw612
+  pouch.coap_client.hil.wifi:
+    harness_config:
+      pytest_dut_scope: module
+      pytest_root:
+        - pytest/test_sample.py
+      pytest_args:
+        - --ota-download-timeout=420
+    timeout: 960
+    sysbuild: true
+    extra_args:
+      - EXTRA_CONF_FILE=boards/frdm_rw612_wifi.conf
+    extra_configs:
+      - CONFIG_EXAMPLE_COAP_CLIENT_SYNC_PERIOD_S=10
+      - CONFIG_GOLIOTH_OTA_MAX_PACKAGE_NAME_LEN=64
+      - CONFIG_GOLIOTH_OTA_MAX_VERSION_LEN=64
+      - 'platform:frdm_rw612/rw612:CONFIG_EXAMPLE_FW_UPDATE_COMPONENT="hil_ota_frdm_rw612_coap_client_wifi"'
+    platform_allow:
+      - frdm_rw612

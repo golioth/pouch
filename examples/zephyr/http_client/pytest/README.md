@@ -82,6 +82,7 @@ Then run one of the following test options from the repository root
 west twister -vv -W -T examples/zephyr/http_client                       \
         --device-testing --device-serial /dev/ttyACM0                    \
         --west-flash="--dev-id=001063461944"                             \
+        -s pouch.http_client.hil                                         \
         -p frdm_rw612                                                    \
         --pytest-args="--generate-certs"                                 \
         --pytest-args="--fw-update-bin=/tmp/frdm_rw612_update_2.0.0.bin" \
@@ -93,7 +94,60 @@ west twister -vv -W -T examples/zephyr/http_client                       \
 west twister -vv -W -T examples/zephyr/http_client    \
         --device-testing --device-serial /dev/ttyACM0 \
         --west-flash="--dev-id=001063461944"          \
+        -s pouch.http_client.hil                      \
         -p frdm_rw612                                 \
         --pytest-args="--generate-certs"              \
         --pytest-args="--ota-mode=disabled"
+```
+
+## Run the Wi-Fi Test
+
+The `pouch.http_client.hil.wifi` scenario runs the same tests with the
+frdm_rw612 on Wi-Fi instead of Ethernet. It needs the Wi-Fi firmware
+blobs from `hal_nxp`:
+
+```bash
+west blobs fetch -a -l 'rw61x/' hal_nxp
+```
+
+Provide the network's SSID and PSK as environment variables. Twister logs
+its pytest command line, so do not pass them with `--pytest-args`. They
+must be printable ASCII without double quotes or backslashes:
+
+```bash
+export WIFI_SSID="your_network_name"
+export WIFI_PSK="your_network_passphrase"
+```
+
+The update firmware must be built for Wi-Fi too, with the `_wifi`
+package name. Bump the version first, as in Build Update Firmware:
+
+```bash
+# Update to your preferred version, like 2.0.0
+nano examples/zephyr/http_client/VERSION
+
+west build -p -b frdm_rw612 --sysbuild examples/zephyr/http_client --     \
+  -DEXTRA_CONF_FILE=boards/frdm_rw612_wifi.conf                           \
+  -DCONFIG_EXAMPLE_HTTP_CLIENT_SYNC_PERIOD_S=10                           \
+  -DCONFIG_GOLIOTH_OTA_MAX_PACKAGE_NAME_LEN=64                            \
+  -DCONFIG_GOLIOTH_OTA_MAX_VERSION_LEN=64                                 \
+  -DCONFIG_EXAMPLE_FW_UPDATE_COMPONENT=\"hil_ota_frdm_rw612_http_client_wifi\"
+
+cp build/http_client/zephyr/zephyr.signed.bin /tmp/frdm_rw612_wifi_update_2.0.0.bin
+
+# Restore the VERSION file so defaults are used by twister
+git restore examples/zephyr/http_client/VERSION
+```
+
+Then run:
+
+```bash
+west twister -vv -W -T examples/zephyr/http_client                            \
+        --device-testing --device-serial /dev/ttyACM0                         \
+        --west-flash="--dev-id=001063461944"                                  \
+        -s pouch.http_client.hil.wifi                                         \
+        -p frdm_rw612                                                         \
+        --pytest-args="--generate-certs"                                      \
+        --pytest-args="--fw-update-bin=/tmp/frdm_rw612_wifi_update_2.0.0.bin" \
+        --pytest-args="--fw-update-ver=2.0.0"
 ```
