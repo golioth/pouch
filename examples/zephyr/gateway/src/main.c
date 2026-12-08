@@ -314,35 +314,35 @@ int main(void)
     LOG_INF("Gateway Version: " STRINGIFY(GIT_DESCRIBE));
     LOG_INF("Pouch BLE Transport Protocol Version: %d", POUCH_GATT_VERSION);
 
-    /* Load the Pouch device's identity (cert + key). */
-    struct pouch_config config = {0};
-
-    err = load_certificate(&config.certificate);
-    if (err)
-    {
-        LOG_ERR("Failed to load certificate (err %d)", err);
-        return 0;
-    }
-
-    config.private_key = load_private_key();
-    if (config.private_key == PSA_KEY_ID_NULL)
-    {
-        LOG_ERR("Failed to load private key");
-        return 0;
-    }
-
-    LOG_INF("Credentials loaded");
-
-    err = pouch_init(&config);
-    if (err)
-    {
-        LOG_ERR("Pouch init failed (err %d)", err);
-        return 0;
-    }
-
-    /* Load DTLS credentials for the CoAP transport. */
     if (IS_ENABLED(CONFIG_POUCH_GATEWAY_CLOUD))
     {
+        /* Load the Pouch device's identity (cert + key). */
+        struct pouch_config config = {0};
+
+        err = load_certificate(&config.certificate);
+        if (err)
+        {
+            LOG_ERR("Failed to load certificate (err %d)", err);
+            return 0;
+        }
+
+        config.private_key = load_private_key();
+        if (config.private_key == PSA_KEY_ID_NULL)
+        {
+            LOG_ERR("Failed to load private key");
+            return 0;
+        }
+
+        LOG_INF("Credentials loaded");
+
+        err = pouch_init(&config);
+        if (err)
+        {
+            LOG_ERR("Pouch init failed (err %d)", err);
+            return 0;
+        }
+
+        /* Load DTLS credentials for the CoAP transport. */
         err = load_coap_server_ca(CONFIG_EXAMPLE_COAP_CLIENT_DTLS_CREDENTIALS);
         if (err)
         {
