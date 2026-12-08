@@ -26,6 +26,9 @@ jobs:
             example: http_client
             board: frdm_rw612
           - manifest: west-zephyr.yml
+            example: coap_client
+            board: frdm_rw612
+          - manifest: west-zephyr.yml
             example: http_client
             board: native_sim
             no_sysbuild: true
