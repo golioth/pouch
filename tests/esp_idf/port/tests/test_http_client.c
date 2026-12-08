@@ -74,7 +74,14 @@ static struct
     char requests[128];
     bool pouch_request;
     bool opened;
-    bool content_type;
+    const char *content_type;
+    const char *open_content_type;
+    const char *post_data;
+    int post_len;
+    const char *open_post_data;
+    const char *device_cert_content_type;
+    const char *device_cert_post_data;
+    int device_cert_post_len;
     esp_err_t set_url_ret;
     esp_err_t set_header_ret;
     esp_err_t open_ret;
@@ -176,7 +183,9 @@ void fake_pouch_downlink_finish(void)
 esp_http_client_handle_t fake_esp_http_client_init(const esp_http_client_config_t *config)
 {
     fake.config = *config;
-    fake.content_type = false;
+    fake.content_type = NULL;
+    fake.post_data = NULL;
+    fake.post_len = 0;
     return FAKE_CLIENT;
 }
 
@@ -213,7 +222,7 @@ static const char *method_name(esp_http_client_method_t method)
     }
 }
 
-/* Appends "<method> <path>\n" to fake.requests */
+/* Appends "<method> <path>\n" to fake.requests; records what the certificate upload sends */
 static void send_request(void)
 {
     size_t used = strlen(fake.requests);
@@ -222,6 +231,13 @@ static void send_request(void)
              "%s %s\n",
              method_name(fake.method),
              strstr(fake.url, "/.g/"));
+
+    if (NULL != strstr(fake.url, "/.g/device-cert"))
+    {
+        fake.device_cert_content_type = fake.content_type;
+        fake.device_cert_post_data = fake.post_data;
+        fake.device_cert_post_len = fake.post_len;
+    }
 }
 
 esp_err_t fake_esp_http_client_set_header(esp_http_client_handle_t client,
@@ -236,11 +252,11 @@ esp_err_t fake_esp_http_client_set_header(esp_http_client_handle_t client,
     if (0 == strcmp(key, "Content-Type"))
     {
         /* A NULL value deletes the header, and deleting an absent header fails */
-        if ((NULL == value) && !fake.content_type)
+        if ((NULL == value) && (NULL == fake.content_type))
         {
             return ESP_ERR_NOT_FOUND;
         }
-        fake.content_type = (NULL != value);
+        fake.content_type = value;
     }
     return ESP_OK;
 }
@@ -250,18 +266,23 @@ esp_err_t fake_esp_http_client_set_post_field(esp_http_client_handle_t client,
                                               const char *data,
                                               int len)
 {
+    fake.post_data = data;
+    fake.post_len = (NULL != data) ? len : 0;
+
     if (NULL == data)
     {
         return fake_esp_http_client_set_header(client, "Content-Type", NULL);
     }
 
-    return fake.content_type ? ESP_OK : ESP_ERR_NOT_FOUND;
+    return (NULL != fake.content_type) ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t fake_esp_http_client_open(esp_http_client_handle_t client, int write_len)
 {
     send_request();
     fake.open_write_len = write_len;
+    fake.open_content_type = fake.content_type;
+    fake.open_post_data = fake.post_data;
     fake.opened = (ESP_OK == fake.open_ret);
     return fake.open_ret;
 }
@@ -633,6 +654,38 @@ void test_http_sync_after_failed_sync(void)
     sync_again_and_assert_body("BBBB");
 }
 
+void test_http_device_cert_request(void)
+{
+    reset(one_fill, 1);
+
+    TEST_ASSERT_EQUAL_INT(0, http_client_transport_sync());
+    TEST_ASSERT_EQUAL_STRING("application/octet-stream", fake.device_cert_content_type);
+    TEST_ASSERT_EQUAL_PTR(creds.client_cert_der, fake.device_cert_post_data);
+    TEST_ASSERT_EQUAL_INT(creds.client_cert_der_len, fake.device_cert_post_len);
+}
+
+void test_http_uplink_request(void)
+{
+    reset(one_fill, 1);
+
+    TEST_ASSERT_EQUAL_INT(0, http_client_transport_sync());
+    TEST_ASSERT_EQUAL_STRING("application/octet-stream", fake.open_content_type);
+    TEST_ASSERT_NULL(fake.open_post_data);
+}
+
+void test_http_uplink_request_after_failed_sync(void)
+{
+    reset(two_syncs, 2);
+    fake.open_ret = ESP_ERR_HTTP_CONNECT;
+
+    TEST_ASSERT_LESS_THAN_INT(0, http_client_transport_sync());
+    fake.open_ret = ESP_OK;
+    fake.open_content_type = NULL;
+
+    TEST_ASSERT_EQUAL_INT(0, http_client_transport_sync());
+    TEST_ASSERT_EQUAL_STRING("application/octet-stream", fake.open_content_type);
+}
+
 /* ---- writes ---- */
 
 /* Writes for one_fill: chunk header, chunk data, chunk CRLF, last-chunk */
@@ -688,6 +741,9 @@ TEST_CASE("HTTP client", "[pouch][http]")
     RUN_TEST(test_http_requests);
     RUN_TEST(test_http_second_sync);
     RUN_TEST(test_http_sync_after_failed_sync);
+    RUN_TEST(test_http_device_cert_request);
+    RUN_TEST(test_http_uplink_request);
+    RUN_TEST(test_http_uplink_request_after_failed_sync);
     RUN_TEST(test_http_write_timeout_fails_sync);
     RUN_TEST(test_http_write_error_fails_sync);
     RUN_TEST(test_http_last_chunk_write_timeout_fails_sync);
