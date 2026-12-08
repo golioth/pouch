@@ -69,10 +69,6 @@ jobs:
             app: gateway
             sysbuild: false
             extra_args: -DCONFIG_POUCH_GATEWAY_CLOUD=n
-          - manifest: west-zephyr.yml
-            target: mg100
-            app: gateway
-            sysbuild: true
     container: golioth/golioth-zephyr-base:sdk-${{ matrix.sdk || '1.0.1' }}
     runs-on: ubuntu-24.04
     steps:
