@@ -6,10 +6,11 @@
 
 import logging
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
+
+from . import smp
 
 logger = logging.getLogger(__name__)
 
@@ -95,33 +96,6 @@ def fw_update_package(request, device_object) -> str | None:
     return _read_kconfig_value(config_path, "CONFIG_EXAMPLE_FW_UPDATE_COMPONENT")
 
 
-def _upload_credentials(serial_port, creds_dir):
-    logger.info("Uploading Pouch/HTTP credentials via smpmgr")
-    for local_name, remote_path in [
-        ("crt.der", "/lfs1/credentials/crt.der"),
-        ("key.der", "/lfs1/credentials/key.der"),
-    ]:
-        subprocess.run(
-            [
-                "smpmgr",
-                "--port",
-                serial_port,
-                "file",
-                "upload",
-                str(creds_dir / local_name),
-                remote_path,
-            ],
-            check=True,
-        )
-
-        logger.info("Uploaded %s -> %s", local_name, remote_path)
-
-
-def _reset_device(serial_port):
-    logger.info("Resetting device")
-    subprocess.run(["smpmgr", "--port", serial_port, "os", "reset"], check=True)
-
-
 def _provision_hardware(device_object, creds_dir):
     """Upload the credentials to the launched device and reboot it.
 
@@ -140,8 +114,8 @@ def _provision_hardware(device_object, creds_dir):
     device_object.start_reader()
     device_object.clear_buffer()
 
-    _upload_credentials(serial_port, creds_dir)
-    _reset_device(serial_port)
+    smp.upload_credentials(serial_port, creds_dir)
+    smp.reset(serial_port)
 
     device_object.connect()
 
