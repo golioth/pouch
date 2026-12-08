@@ -37,6 +37,17 @@ tests:
       - peripheral_ble_gatt_example_0_CONFIG_EXAMPLE_SYNC_PERIOD_S=2
       - gateway_CONFIG_EXAMPLE_COAP_CLIENT_SYNC_PERIOD_S=2
       - gateway_CONFIG_POUCH_GATEWAY_GATT_SCAN_FILTER_BONDED=y
+  pouch.gateway.cloud_off:
+    harness_config:
+      pytest_dut_scope: module
+      pytest_root:
+        - pytest_cloud_off/test_cloud_off.py
+    extra_args:
+      - SB_CONFIG_POUCH_GATEWAY_CLOUD=n
+      - SB_CONFIG_PERIPHERAL_MOUNT_CREDS=y
+      - peripheral_ble_gatt_example_0_CONFIG_PICOLIBC=y
+      - peripheral_ble_gatt_example_0_CONFIG_FILE_SYSTEM_NSIM_MOUNT=y
+      - peripheral_ble_gatt_example_0_CONFIG_EXAMPLE_SYNC_PERIOD_S=2
   pouch.gateway.ota:
     timeout: 300
     harness_config:
