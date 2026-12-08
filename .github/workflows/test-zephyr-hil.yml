@@ -55,6 +55,8 @@ jobs:
       actions: write
     runs-on: ubuntu-24.04
     container: golioth/golioth-zephyr-base:sdk-1.0.1
+    outputs:
+      scenarios: ${{ steps.scenarios.outputs.scenarios }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,6 +94,17 @@ jobs:
             --keep-artifacts zephyr.hex
 
           tar -cjf test_artifacts_${{ inputs.hil_board }}.tar twister-out
+
+      - name: List HIL scenarios
+        id: scenarios
+        shell: bash
+        run: |
+          scenarios=$(jq -c '[.testsuites[].name] | unique' twister-out/testplan.json)
+          if [ "$scenarios" = "[]" ]; then
+            echo "::error::twister selected no scenarios for ${{ inputs.west_board }}"
+            exit 1
+          fi
+          echo "scenarios=$scenarios" >> "$GITHUB_OUTPUT"
 
       - name: Build update version of firmware
         shell: bash
@@ -152,6 +165,11 @@ jobs:
     needs:
       - build
 
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJSON(needs.build.outputs.scenarios) }}
+
     runs-on:
       - is_active
       - has_${{ inputs.hil_board }}
@@ -210,6 +228,8 @@ jobs:
           path: .
 
       - name: Extract build artifact
+        env:
+          scenario: ${{ matrix.scenario }}
         run: |
           # Build artifacts
           tar -xvf test_artifacts_${{ inputs.hil_board }}.tar
@@ -218,10 +238,23 @@ jobs:
           mkdir -p twister-out/fw_update_bins
           tar -xvf fw_update_bins_${{ inputs.hil_board }}.tar --strip-components=1 -C twister-out/fw_update_bins
 
+          # twister --test-only loads every suite listed in twister.json and
+          # fails on any that --scenario left out, so list only this one
+          jq --arg scenario "$scenario" \
+            '.testsuites |= map(select(.name == $scenario))' \
+            twister-out/twister.json > twister-out/twister.json.tmp
+          mv twister-out/twister.json.tmp twister-out/twister.json
+
+          if [ "$(jq '.testsuites | length' twister-out/twister.json)" = "0" ]; then
+            echo "::error::twister.json has no test suite named $scenario"
+            exit 1
+          fi
+
       - name: Run HIL test
         shell: bash
         env:
           hil_board: ${{ inputs.hil_board }}
+          scenario: ${{ matrix.scenario }}
         run: |
           source /opt/credentials/runner_env.sh
           export PATH=$PATH:/opt/SEGGER/JLink
@@ -233,6 +266,7 @@ jobs:
             -vv                                                         \
             -p ${{ inputs.west_board }}                                 \
             -T pouch/examples/zephyr/                                   \
+            --scenario "$scenario"                                      \
             --device-testing                                            \
             --device-serial "${!PORT_VAR}"                              \
             --test-only                                                 \
@@ -246,7 +280,7 @@ jobs:
         uses: ./pouch/.github/actions/safe-upload-artifacts
         with:
           secrets-json: ${{ toJson(secrets) }}
-          name: twister-run-artifacts-${{ inputs.hil_board }}
+          name: twister-run-artifacts-${{ inputs.hil_board }}-${{ matrix.scenario }}
           path: |
             reports/*
             twister-out/**/*.log
@@ -254,13 +288,22 @@ jobs:
             twister-out/*.xml
             twister-out/*.json
 
+      - name: Collect JUnit Test Report
+        if: success() || failure()
+        env:
+          hil_board: ${{ inputs.hil_board }}
+          scenario: ${{ matrix.scenario }}
+        run: |
+          cp twister-out/twister_suite_report.xml \
+             "twister-out/zephyr-$hil_board-$scenario.xml"
+
       - name: Safe upload CI report summary
         uses: ./pouch/.github/actions/safe-upload-artifacts
         if: success() || failure()
         with:
           secrets-json: ${{ toJson(secrets) }}
-          name: ci-summary-zephyr-${{ inputs.hil_board }}
-          path: twister-out/twister_suite_report.xml
+          name: ci-summary-zephyr-${{ inputs.hil_board }}-${{ matrix.scenario }}
+          path: twister-out/zephyr-${{ inputs.hil_board }}-${{ matrix.scenario }}.xml
 
       - name: Power Off USB Hub
         if: always()
