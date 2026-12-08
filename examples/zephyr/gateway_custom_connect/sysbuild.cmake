@@ -24,18 +24,28 @@ if(BOARD MATCHES "bsim")
     sysbuild_add_dependencies(FLASH ${DEFAULT_IMAGE} bsim_handbrake)
   endif()
 
+  set(gateway_cmdline_args)
+  if(SB_CONFIG_BSIM_HANDBRAKE)
+    list(APPEND gateway_cmdline_args "-mro=10000")
+  endif()
+
   # Mount gateway DTLS credentials (device cert + key for mTLS).
   # The CA used to verify the server is taken from the built-in ISRG
   # Root X1 unless EXAMPLE_COAP_CLIENT_DTLS_LOAD_CA_FROM_FILESYSTEM is set.
   if(SB_CONFIG_GATEWAY_MOUNT_CREDS)
     set_config_bool(${DEFAULT_IMAGE} CONFIG_FILE_SYSTEM_NSIM_MOUNT y)
-    set_config_string(${DEFAULT_IMAGE} CONFIG_NATIVE_EXTRA_CMDLINE_ARGS "-volume=../creds:/creds")
+    list(APPEND gateway_cmdline_args "-volume=../creds:/creds")
     set_config_string(${DEFAULT_IMAGE} CONFIG_EXAMPLE_CREDENTIALS_DIR "/creds")
     # Per-image filenames keep identities distinct in the shared credentials directory.
     set_config_string(${DEFAULT_IMAGE} CONFIG_EXAMPLE_POUCH_DEVICE_CRT_FILENAME "${DEFAULT_IMAGE}_crt.der")
     set_config_string(${DEFAULT_IMAGE} CONFIG_EXAMPLE_POUCH_DEVICE_KEY_FILENAME "${DEFAULT_IMAGE}_key.der")
     set_config_string(${DEFAULT_IMAGE} CONFIG_EXAMPLE_COAP_CLIENT_GW_DEVICE_CRT_FILENAME "${DEFAULT_IMAGE}_crt.der")
     set_config_string(${DEFAULT_IMAGE} CONFIG_EXAMPLE_COAP_CLIENT_GW_DEVICE_KEY_FILENAME "${DEFAULT_IMAGE}_key.der")
+  endif()
+
+  if(gateway_cmdline_args)
+    list(JOIN gateway_cmdline_args " " gateway_cmdline_args)
+    set_config_string(${DEFAULT_IMAGE} CONFIG_NATIVE_EXTRA_CMDLINE_ARGS "${gateway_cmdline_args}")
   endif()
 
   function(add_peripheral name path)
