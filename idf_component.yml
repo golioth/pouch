@@ -7,4 +7,4 @@ repository: "https://github.com/golioth/pouch.git"
 repository_info:
   path: "."
 dependencies:
-  idf: ">=6.0"
+  idf: ">=6.0.1"
