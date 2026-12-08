@@ -1,0 +1,20 @@
+sample:
+  name: Pouch BLE GATT
+common:
+  tags: bluetooth
+  harness: pytest
+  sysbuild: true
+tests:
+  pouch.ble_gatt.hil:
+    harness_config:
+      pytest_dut_scope: module
+      pytest_root:
+        - pytest/test_sample.py
+    timeout: 960
+    platform_allow:
+      - nrf54lm20dk/nrf54lm20a/cpuapp
+    extra_configs:
+      - CONFIG_EXAMPLE_SYNC_PERIOD_S=10
+      - CONFIG_GOLIOTH_OTA_MAX_PACKAGE_NAME_LEN=64
+      - CONFIG_GOLIOTH_OTA_MAX_VERSION_LEN=64
+      - 'platform:nrf54lm20dk/nrf54lm20a/cpuapp:CONFIG_EXAMPLE_FW_UPDATE_COMPONENT="hil_ota_nrf54lm20dk_ble_gatt"'
