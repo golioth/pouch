@@ -17,6 +17,8 @@ from typing import BinaryIO
 import pytest
 import serial
 
+from . import smp
+
 logger = logging.getLogger(__name__)
 
 
@@ -283,41 +285,12 @@ def provisioned_gateway(request, gateway_serial_port):
         yield
         return
 
-    logger.info("Uploading gateway credentials via smpmgr")
-
     request.getfixturevalue("gateway_creds")  # Need to generate the gateway credentials
     creds_dir = request.getfixturevalue("gateway_creds_dir")
     log_path = request.getfixturevalue("gateway_log_path")
 
-    for local_name, remote_path in [
-        ("crt.der", "/lfs1/credentials/crt.der"),
-        ("key.der", "/lfs1/credentials/key.der"),
-    ]:
-        subprocess.run(
-            [
-                "smpmgr",
-                "--port",
-                gateway_serial_port,
-                "file",
-                "upload",
-                str(creds_dir / local_name),
-                remote_path,
-            ],
-            check=True,
-        )
-        logger.info("Uploaded %s -> %s", local_name, remote_path)
-
-    logger.info("Resetting gateway")
-    subprocess.run(
-        [
-            "smpmgr",
-            "--port",
-            gateway_serial_port,
-            "os",
-            "reset",
-        ],
-        check=True,
-    )
+    smp.upload_credentials(gateway_serial_port, creds_dir)
+    smp.reset(gateway_serial_port)
 
     logger.info("Starting gateway serial capture to %s", log_path)
 
