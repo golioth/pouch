@@ -159,9 +159,7 @@ static void wait_for_network(void)
     else if (IS_ENABLED(CONFIG_MODEM))
     {
         LOG_INF("Waiting to obtain IP address");
-        wait_for_net_event(iface,
-                           IS_ENABLED(DNS_SERVER_IP_ADDRESSES) ? NET_EVENT_DNS_SERVER_ADD
-                                                               : NET_EVENT_IPV4_ADDR_ADD);
+        wait_for_net_event(iface, NET_EVENT_IPV4_ADDR_ADD);
     }
 }
 
