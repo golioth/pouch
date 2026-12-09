@@ -43,6 +43,13 @@ config PERIPHERAL_BLE_GATT_EXAMPLE_NUM
 	default 1
 	depends on PERIPHERAL_BLE_GATT_EXAMPLE
 
+config PERIPHERAL_BLE_GATT_EXAMPLE_SERVER_CERT_CN
+	string "Server certificate common name of BLE GATT example peripherals"
+	depends on PERIPHERAL_BLE_GATT_EXAMPLE
+	help
+	  POUCH_SERVER_CERT_CN of each BLE GATT example peripheral. Empty
+	  keeps the peripheral's own value.
+
 endmenu
 
 config PERIPHERAL_MOUNT_CREDS
