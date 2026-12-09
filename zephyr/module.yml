@@ -1,3 +1,4 @@
+name: pouch
 build:
   cmake: .
   kconfig: port/zephyr/Kconfig
