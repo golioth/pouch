@@ -324,7 +324,7 @@ jobs:
             echo "Runner environment variable '$PORT_VAR' is not set"
             exit 1
           fi
-          esptool.py --port "${!PORT_VAR}" erase_flash
+          esptool --port "${!PORT_VAR}" erase-flash
 
       - name: Erase gateway flash
         if: always() && matrix.name == 'ble_gatt'
