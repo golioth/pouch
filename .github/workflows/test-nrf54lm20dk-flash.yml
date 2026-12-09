@@ -1,0 +1,217 @@
+name: nRF54LM20 DK flash check
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: golioth/golioth-zephyr-base:sdk-1.0.1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pouch
+
+      - name: Init and update west
+        run: |
+          west init -l pouch --mf west-zephyr.yml
+          west update --narrow -o=--depth=1
+          git config --global user.email user@git-scm.com
+          git config --global user.name "Git User"
+          west patch apply
+
+      - name: Install pip packages
+        run: |
+          uv pip install                                  \
+            -r zephyr/scripts/requirements-base.txt       \
+            -r zephyr/scripts/requirements-build-test.txt
+
+          uv pip install                        \
+            -r pouch/requirements-ci-zephyr.txt \
+            --require-hashes
+
+      - name: Build ble_gatt
+        run: |
+          west build -d build -b nrf54lm20dk/nrf54lm20a/cpuapp --sysbuild \
+            pouch/examples/zephyr/ble_gatt
+          tar -cf build-nrf54lm20dk.tar build
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nrf54lm20dk-flash-check-build
+          path: build-nrf54lm20dk.tar
+
+  flash:
+    needs:
+      - build
+
+    runs-on:
+      - is_active
+      - has_nrf54lm20dk
+
+    timeout-minutes: 30
+
+    container:
+      image: golioth/golioth-twister-base:sdk-1.0.1
+      volumes:
+        - /dev:/dev
+        - /home/golioth/credentials:/opt/credentials
+      options: --privileged
+
+    env:
+      EXPECTED_JLINK: V10.10a
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pouch
+
+      - name: Init and update west
+        run: |
+          rm -rf zephyr build build-nrf54lm20dk.tar console-*.log
+
+          mkdir -p .west
+          cat <<EOF > .west/config
+          [manifest]
+          path = pouch
+          file = west-zephyr.yml
+
+          [zephyr]
+          base = zephyr
+          EOF
+
+          # west flash only needs Zephyr's extension commands
+          west update --narrow -o=--depth=1 zephyr
+
+      - name: Power On USB Hub
+        run: python3 /opt/golioth-scripts/usb_hub_power.py on
+
+      - name: Download build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nrf54lm20dk-flash-check-build
+          path: .
+
+      - name: Extract build artifact
+        run: tar -xf build-nrf54lm20dk.tar
+
+      - name: Write console capture script
+        run: |
+          cat <<'EOF' > capture.py
+          import sys
+          import time
+
+          import serial
+
+          port, seconds, out = sys.argv[1], float(sys.argv[2]), sys.argv[3]
+          end = time.monotonic() + seconds
+          with open(out, "wb") as f:
+              # Reopen when the port goes away, e.g. on a probe reset
+              while time.monotonic() < end:
+                  try:
+                      with serial.Serial(port, 115200, timeout=0.2) as s:
+                          while time.monotonic() < end:
+                              f.write(s.read(4096))
+                              f.flush()
+                  except (serial.SerialException, OSError):
+                      time.sleep(0.2)
+          EOF
+
+      - name: Check tool versions
+        shell: bash
+        run: |
+          export PATH=$PATH:/opt/SEGGER/JLink
+
+          # Exits 1 on the empty command file; only the banner matters here
+          JLinkExe -nogui 1 -CommanderScript /dev/null > jlink-version.txt || true
+          cat jlink-version.txt
+          nrfutil device --version
+
+          if ! grep -q "Commander ${EXPECTED_JLINK} " jlink-version.txt; then
+            echo "::error::The image does not have J-Link ${EXPECTED_JLINK}"
+            exit 1
+          fi
+
+      - name: Connect with JLinkExe
+        shell: bash
+        run: |
+          source /opt/credentials/runner_env.sh
+          export PATH=$PATH:/opt/SEGGER/JLink
+
+          printf 'connect\nq\n' > connect.jlink
+          JLinkExe                                   \
+            -nogui 1                                 \
+            -if swd                                  \
+            -speed 4000                              \
+            -device nRF54LM20A_M33                   \
+            -SelectEmuBySN "$CI_NRF54LM20DK_SNR"     \
+            -CommanderScript connect.jlink | tee connect.log
+
+          grep -q 'Cortex-M33 identified.' connect.log
+
+      - name: Flash with the nrfutil runner
+        shell: bash
+        run: |
+          source /opt/credentials/runner_env.sh
+          export PATH=$PATH:/opt/SEGGER/JLink
+
+          python3 capture.py "$CI_NRF54LM20DK_PORT" 60 console-nrfutil.log &
+          sleep 1
+          west flash -d build --no-rebuild --dev-id "$((10#$CI_NRF54LM20DK_SNR))"
+          wait
+
+          cat console-nrfutil.log
+          grep -q 'Booting Zephyr OS' console-nrfutil.log
+          grep -q 'Pouch SDK Version' console-nrfutil.log
+
+      - name: Flash with the jlink runner
+        shell: bash
+        run: |
+          source /opt/credentials/runner_env.sh
+          export PATH=$PATH:/opt/SEGGER/JLink
+
+          python3 capture.py "$CI_NRF54LM20DK_PORT" 60 console-jlink.log &
+          sleep 1
+          west flash -d build --no-rebuild -r jlink --dev-id "$((10#$CI_NRF54LM20DK_SNR))" \
+            2>&1 | tee west-jlink.log
+          wait
+
+          cat console-jlink.log
+          grep -q "JLink version: ${EXPECTED_JLINK#V}" west-jlink.log
+          grep -q 'Booting Zephyr OS' console-jlink.log
+          grep -q 'Pouch SDK Version' console-jlink.log
+
+      - name: Erase DUT flash
+        if: always()
+        shell: bash
+        run: |
+          source /opt/credentials/runner_env.sh
+          SNR=$((10#$CI_NRF54LM20DK_SNR))
+
+          nrfutil device erase --all --serial-number "$SNR"
+          nrfutil device x-read --address 0x0 --bytes 16 --serial-number "$SNR" | tee x-read.log
+
+          grep -q 'FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF' x-read.log
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nrf54lm20dk-flash-check-logs
+          path: |
+            jlink-version.txt
+            connect.log
+            console-*.log
+            west-jlink.log
+            x-read.log
+
+      - name: Power Off USB Hub
+        if: always()
+        run: python3 /opt/golioth-scripts/usb_hub_power.py off
