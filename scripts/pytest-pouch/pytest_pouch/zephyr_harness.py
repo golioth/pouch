@@ -106,8 +106,6 @@ def _upload_credentials(serial_port, creds_dir):
                 "smpmgr",
                 "--port",
                 serial_port,
-                "--mtu",
-                "128",
                 "file",
                 "upload",
                 str(creds_dir / local_name),
