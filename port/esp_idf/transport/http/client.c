@@ -122,6 +122,12 @@ static int init_request(struct sync_context *sync,
             goto setup_failed;
         }
 
+        ret = esp_http_client_set_header(sync->client, "Content-Type", "application/octet-stream");
+        if (ESP_OK != ret)
+        {
+            goto setup_failed;
+        }
+
         return 0;
     }
 
