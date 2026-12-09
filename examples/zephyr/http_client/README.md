@@ -116,8 +116,8 @@ instructions in the SMP Manager repository, then transfer your certificate and
 private key to the device using the following commands:
 
 ```bash
-smpmgr --port $SERIAL_PORT --mtu 128 file upload $CERT_FILE /lfs1/credentials/crt.der
-smpmgr --port $SERIAL_PORT --mtu 128 file upload $KEY_FILE /lfs1/credentials/key.der
+smpmgr --port $SERIAL_PORT file upload $CERT_FILE /lfs1/credentials/crt.der
+smpmgr --port $SERIAL_PORT file upload $KEY_FILE /lfs1/credentials/key.der
 ```
 
 where `$SERIAL_PORT` is the serial port for the device, like `/dev/ttyACM0` on
