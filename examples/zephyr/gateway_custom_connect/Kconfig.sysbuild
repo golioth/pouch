@@ -25,6 +25,9 @@ endmenu
 configdefault BSIM_HANDBRAKE
 	default y if POUCH_GATEWAY_CLOUD
 
+configdefault PERIPHERAL_BLE_GATT_EXAMPLE_SERVER_CERT_CN
+	default "pouch.golioth.dev" if POUCH_COAP_GW_URI = "coap.golioth.dev"
+
 source "$(ZEPHYR_POUCH_MODULE_DIR)/bsim/gateway/Kconfig.sysbuild"
 
 source "share/sysbuild/Kconfig"
