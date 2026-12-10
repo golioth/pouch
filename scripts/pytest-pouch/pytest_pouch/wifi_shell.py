@@ -12,6 +12,7 @@ to the match as ``list[str]`` and raises ``AssertionError`` on timeout, like
 twister's ``DeviceAdapter``.
 """
 
+import errno
 import logging
 import os
 import re
@@ -26,6 +27,11 @@ logger = logging.getLogger(__name__)
 # Output of the shell's ``retval`` command: the value alone on a line,
 # possibly after the prompt, which may carry colour codes.
 _RETVAL_PATTERN = r"(?:^|\$ )(?:\x1b\[[0-9;]*m)*(-?\d+)\s*$"
+# A command without a handler of its own, like ``wifi``, prints its
+# subcommands and returns 1 (CONFIG_SHELL_HELP); an unknown one prints
+# "<cmd>: command not found" and returns -ENOEXEC.
+_SHELL_HELP_PRINTED = 1
+_SHELL_COMMAND_NOT_FOUND = -errno.ENOEXEC
 _SHELL_COMMAND_TIMEOUT_S = 15.0
 _ECHO_HANDSHAKE_TIMEOUT_S = 30.0
 _ECHO_ATTEMPT_TIMEOUT_S = 2.0
@@ -93,18 +99,15 @@ def _disable_shell_echo(console) -> None:
                 )
 
 
-def store_wifi_credentials(console, wifi_creds: WifiCreds) -> None:
-    """Store the Wi-Fi credentials through the device's shell.
+def _run_shell_command(console, command: str) -> tuple[int, list[str]]:
+    """Run ``command`` with the shell's echo off.
 
-    The shell echoes what it receives and twister logs all console output,
-    so echo is off while the PSK is sent. Nothing here logs the command. A
-    failed write is reported without its cause, whose frames hold the command.
+    Returns the command's ``retval`` and the lines printed before it. A
+    failed write of ``command`` is reported without its cause, whose frames
+    hold the command.
     """
     console.clear_buffer()
 
-    command = _Masked(
-        f'wifi cred add -k 1 -s "{wifi_creds.ssid}" -p "{wifi_creds.psk}"'
-    )
     try:
         _disable_shell_echo(console)
 
@@ -121,10 +124,39 @@ def store_wifi_credentials(console, wifi_creds: WifiCreds) -> None:
     finally:
         console.write(b"shell echo on\n")
 
-    retval = int(re.search(_RETVAL_PATTERN, lines[-1]).group(1))
+    return int(re.search(_RETVAL_PATTERN, lines[-1]).group(1)), lines[:-1]
+
+
+def has_wifi_command(console) -> bool:
+    """Tell whether the device's shell has a ``wifi`` command.
+
+    Fails the test when the shell's answer is neither of the two expected.
+    """
+    retval, lines = _run_shell_command(console, "wifi")
+    if retval == _SHELL_HELP_PRINTED:
+        return True
+    if retval == _SHELL_COMMAND_NOT_FOUND and any(
+        "wifi: command not found" in line for line in lines
+    ):
+        return False
+    pytest.fail(
+        f"Unexpected answer to 'wifi' (retval {retval}); shell said: "
+        + " | ".join(lines)
+    )
+
+
+def store_wifi_credentials(console, wifi_creds: WifiCreds) -> None:
+    """Store the Wi-Fi credentials through the device's shell.
+
+    The shell echoes what it receives and the console output is logged, so
+    echo is off while the PSK is sent. The command is never logged.
+    """
+    command = _Masked(
+        f'wifi cred add -k 1 -s "{wifi_creds.ssid}" -p "{wifi_creds.psk}"'
+    )
+    retval, lines = _run_shell_command(console, command)
     if retval != 0:
         pytest.fail(
-            f"'wifi cred add' failed with {retval}; shell said: "
-            + " | ".join(lines[:-1])
+            f"'wifi cred add' failed with {retval}; shell said: " + " | ".join(lines)
         )
     logger.info("Stored Wi-Fi credentials")
