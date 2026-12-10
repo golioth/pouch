@@ -6,9 +6,11 @@
 
 import logging
 import queue
+import re
 import secrets
 import subprocess
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -17,7 +19,7 @@ from typing import BinaryIO
 import pytest
 import serial
 
-from . import smp
+from . import smp, wifi_shell
 
 logger = logging.getLogger(__name__)
 
@@ -216,19 +218,16 @@ def _read_gateway_output(
 
 @contextmanager
 def _capture_gateway_output(
-    serial_port: str, log_path: Path
+    serial_port: str, log_file: BinaryIO
 ) -> Iterator[queue.Queue[object]]:
     stop_event = threading.Event()
     status_queue: queue.Queue[object] = queue.Queue()
 
-    with (
-        log_path.open("wb", buffering=0) as log_file,
-        serial.Serial(
-            serial_port,
-            baudrate=_GATEWAY_BAUDRATE,
-            timeout=_GATEWAY_READ_TIMEOUT_S,
-        ) as gateway_serial,
-    ):
+    with serial.Serial(
+        serial_port,
+        baudrate=_GATEWAY_BAUDRATE,
+        timeout=_GATEWAY_READ_TIMEOUT_S,
+    ) as gateway_serial:
         reader = threading.Thread(
             name="gateway-log-reader",
             target=_read_gateway_output,
@@ -247,6 +246,74 @@ def _capture_gateway_output(
                     "Gateway serial reader did not stop within %.1fs",
                     _GATEWAY_READER_JOIN_TIMEOUT_S,
                 )
+
+
+class _GatewayConsole:
+    """Line-oriented console on the gateway's serial port.
+
+    Implements the console contract of ``wifi_shell`` and copies everything
+    it reads to ``log_file``. Written bytes are never logged.
+    """
+
+    def __init__(self, gateway_serial: serial.Serial, log_file: BinaryIO):
+        self._serial = gateway_serial
+        self._log_file = log_file
+        self._pending = b""
+        self._lines: list[str] = []
+
+    def write(self, data: bytes) -> None:
+        self._serial.write(data)
+        self._serial.flush()
+
+    def _read_available(self) -> None:
+        data = self._serial.read(max(1, self._serial.in_waiting))
+        if not data:
+            return
+
+        self._log_file.write(data)
+        *complete, self._pending = (self._pending + data).split(b"\n")
+        self._lines += [line.decode(errors="replace").rstrip("\r") for line in complete]
+
+    def clear_buffer(self) -> None:
+        while self._serial.in_waiting:
+            self._read_available()
+        self._serial.reset_input_buffer()
+        self._pending = b""
+        self._lines.clear()
+
+    def readlines_until(self, regex: str, timeout: float) -> list[str]:
+        deadline = time.monotonic() + timeout
+        matched = 0
+        while True:
+            for index in range(matched, len(self._lines)):
+                if re.search(regex, self._lines[index]):
+                    lines, self._lines = (
+                        self._lines[: index + 1],
+                        self._lines[index + 1 :],
+                    )
+                    return lines
+            matched = len(self._lines)
+            if time.monotonic() >= deadline:
+                self._lines.clear()
+                raise AssertionError(f"Did not find a line matching {regex!r}")
+            self._read_available()
+
+
+def _provision_gateway_wifi(request, serial_port: str, log_file: BinaryIO) -> None:
+    """Store the Wi-Fi credentials if the gateway's shell has a ``wifi`` command."""
+    with serial.Serial(
+        serial_port,
+        baudrate=_GATEWAY_BAUDRATE,
+        timeout=_GATEWAY_READ_TIMEOUT_S,
+    ) as gateway_serial:
+        console = _GatewayConsole(gateway_serial, log_file)
+        if not wifi_shell.has_wifi_command(console):
+            logger.info(
+                "Gateway shell has no 'wifi' command; not storing Wi-Fi credentials"
+            )
+            return
+
+        wifi_shell.store_wifi_credentials(console, wifi_shell.wifi_credentials(request))
 
 
 def _gateway_log_tail(log_path: Path) -> str:
@@ -289,16 +356,19 @@ def provisioned_gateway(request, gateway_serial_port):
     creds_dir = request.getfixturevalue("gateway_creds_dir")
     log_path = request.getfixturevalue("gateway_log_path")
 
-    smp.upload_credentials(gateway_serial_port, creds_dir)
-    smp.reset(gateway_serial_port)
+    with log_path.open("wb", buffering=0) as log_file:
+        _provision_gateway_wifi(request, gateway_serial_port, log_file)
 
-    logger.info("Starting gateway serial capture to %s", log_path)
+        smp.upload_credentials(gateway_serial_port, creds_dir)
+        smp.reset(gateway_serial_port)
 
-    with _capture_gateway_output(gateway_serial_port, log_path) as status_queue:
-        logger.info(
-            "Waiting for gateway ready pattern: %s",
-            _GATEWAY_READY_PATTERN.decode(),
-        )
-        _wait_for_gateway_ready(status_queue, log_path)
-        logger.info("Gateway provisioned and ready")
-        yield
+        logger.info("Starting gateway serial capture to %s", log_path)
+
+        with _capture_gateway_output(gateway_serial_port, log_file) as status_queue:
+            logger.info(
+                "Waiting for gateway ready pattern: %s",
+                _GATEWAY_READY_PATTERN.decode(),
+            )
+            _wait_for_gateway_ready(status_queue, log_path)
+            logger.info("Gateway provisioned and ready")
+            yield
