@@ -172,15 +172,16 @@ static void wait_for_network(void)
     }
 }
 
-static void bt_connected(struct bt_conn *conn, uint8_t err)
+static void bt_connected(struct bt_conn *conn, uint8_t bt_err)
 {
     char addr[BT_ADDR_LE_STR_LEN];
+    int err;
 
     bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
-    if (err)
+    if (bt_err)
     {
-        LOG_ERR("Failed to connect to %s %u %s", addr, err, bt_hci_err_to_str(err));
+        LOG_ERR("Failed to connect to %s %u %s", addr, bt_err, bt_hci_err_to_str(bt_err));
 
         bt_conn_unref(conn);
 
