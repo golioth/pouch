@@ -124,4 +124,4 @@
 #define POUCH_MSEC_INTERNAL(ms) (ms)
 
 typedef int32_t pouch_timeout_internal_t;
-typedef int32_t pouch_timepoint_internal_t;
+typedef uint64_t pouch_timepoint_internal_t;
