@@ -5,15 +5,13 @@
 #
 
 import logging
-import os
 import re
-import time
 from pathlib import Path
 
 import pytest
 
 from . import smp
-from .esp_idf_harness import WifiCreds
+from .wifi_shell import store_wifi_credentials, wifi_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -27,14 +25,6 @@ _SIMULATOR_PLATFORMS = {
 _CREDENTIALS_CHECK_PATTERN = (
     "Credentials loaded|Failed to load (certificate|private key)"
 )
-
-# Output of the shell's ``retval`` command: the value alone on a line,
-# possibly after the prompt, which may carry colour codes.
-_RETVAL_PATTERN = r"(?:^|\$ )(?:\x1b\[[0-9;]*m)*(-?\d+)\s*$"
-_SHELL_COMMAND_TIMEOUT_S = 15.0
-_ECHO_HANDSHAKE_TIMEOUT_S = 30.0
-_ECHO_ATTEMPT_TIMEOUT_S = 2.0
-_WIFI_UNSAFE_CHARS = '"\\'
 
 
 def _read_kconfig_value(config_path: Path, key: str) -> str | None:
@@ -112,104 +102,6 @@ def fw_update_package(request, device_object) -> str | None:
     return _read_kconfig_value(config_path, "CONFIG_EXAMPLE_FW_UPDATE_COMPONENT")
 
 
-class _Masked(str):
-    """A string that tracebacks show as ``'***'`` instead of its value."""
-
-    def __repr__(self) -> str:
-        return "'***'"
-
-
-def _wifi_credentials(request) -> WifiCreds:
-    """Resolve the Wi-Fi SSID and PSK from the options or the environment.
-
-    Values are never included in error messages.
-    """
-    values = {
-        name: _Masked(request.config.getoption(option) or os.getenv(variable) or "")
-        for name, option, variable in (
-            ("WIFI_SSID/--wifi-ssid", "--wifi-ssid", "WIFI_SSID"),
-            ("WIFI_PSK/--wifi-psk", "--wifi-psk", "WIFI_PSK"),
-        )
-    }
-
-    missing = [name for name, value in values.items() if not value]
-    if missing:
-        pytest.fail(f"Missing Wi-Fi provisioning inputs: {', '.join(missing)}")
-
-    for name, value in values.items():
-        if not all(
-            char.isascii() and char.isprintable() and char not in _WIFI_UNSAFE_CHARS
-            for char in value
-        ):
-            pytest.fail(
-                f"{name} must be printable ASCII without double quotes or "
-                "backslashes, which the device shell cannot take"
-            )
-
-    ssid, psk = values.values()
-    return WifiCreds(ssid, psk)
-
-
-def _disable_shell_echo(device_object) -> None:
-    """Turn the device shell's echo off and wait until it says so.
-
-    Bytes sent while the application is still booting are lost, so the
-    handshake is repeated until the shell answers. It carries no secret.
-    """
-    deadline = time.monotonic() + _ECHO_HANDSHAKE_TIMEOUT_S
-    while True:
-        device_object.write(b"shell echo off\n")
-        device_object.write(b"shell echo\n")
-        try:
-            device_object.readlines_until(
-                regex="Echo status: off", timeout=_ECHO_ATTEMPT_TIMEOUT_S
-            )
-            return
-        except AssertionError:
-            if time.monotonic() >= deadline:
-                pytest.fail(
-                    "The device shell did not confirm 'shell echo off' within "
-                    f"{_ECHO_HANDSHAKE_TIMEOUT_S:.0f} s"
-                )
-
-
-def _store_wifi_credentials(device_object, wifi_creds: WifiCreds) -> None:
-    """Store the Wi-Fi credentials through the device's shell.
-
-    The shell echoes what it receives and twister logs all console output,
-    so echo is off while the PSK is sent. Nothing here logs the command. A
-    failed write is reported without its cause, whose frames hold the command.
-    """
-    device_object.clear_buffer()
-
-    command = _Masked(
-        f'wifi cred add -k 1 -s "{wifi_creds.ssid}" -p "{wifi_creds.psk}"'
-    )
-    try:
-        _disable_shell_echo(device_object)
-
-        try:
-            device_object.write(f"{command}\n".encode())
-        except Exception as error:  # noqa: BLE001
-            raise RuntimeError(
-                f"Writing to the device console failed: {type(error).__name__}"
-            ) from None
-        device_object.write(b"retval\n")
-        lines = device_object.readlines_until(
-            regex=_RETVAL_PATTERN, timeout=_SHELL_COMMAND_TIMEOUT_S
-        )
-    finally:
-        device_object.write(b"shell echo on\n")
-
-    retval = int(re.search(_RETVAL_PATTERN, lines[-1]).group(1))
-    if retval != 0:
-        pytest.fail(
-            f"'wifi cred add' failed with {retval}; shell said: "
-            + " | ".join(lines[:-1])
-        )
-    logger.info("Stored Wi-Fi credentials")
-
-
 def _provision_hardware(device_object, creds_dir, wifi_creds=None):
     """Upload the credentials to the launched device and reboot it.
 
@@ -222,7 +114,7 @@ def _provision_hardware(device_object, creds_dir, wifi_creds=None):
     device_object.readlines_until(regex=_CREDENTIALS_CHECK_PATTERN, timeout=60.0)
 
     if wifi_creds:
-        _store_wifi_credentials(device_object, wifi_creds)
+        store_wifi_credentials(device_object, wifi_creds)
 
     # smpmgr needs the console port to itself. Closing the port can end
     # twister's reader thread, and close() runs twister's post-script only
@@ -250,7 +142,7 @@ def dut(request, device_object, creds_dir, creds):
     if is_hardware:
         config_path = device_object.device_config.app_build_dir / "zephyr" / ".config"
         if _read_kconfig_value(config_path, "CONFIG_WIFI") == "y":
-            wifi_creds = _wifi_credentials(request)
+            wifi_creds = wifi_credentials(request)
 
     device_object.launch()
 
