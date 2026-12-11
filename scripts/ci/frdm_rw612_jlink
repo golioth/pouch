@@ -31,7 +31,7 @@ case "$1" in
         # storage partition, which hold the LittleFS superblocks: the next
         # boot finds no file system there and formats it
         commands=(r h "exec EnableEraseAllFlashBanks" "erase 0x8000000 0x8624000"
-                  "sleep 30" r "sleep 3" q)
+                  r "sleep 3" q)
         ;;
     *)
         usage
