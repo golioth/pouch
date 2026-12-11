@@ -207,30 +207,8 @@ jobs:
         shell: bash
         run: |
           source /opt/credentials/runner_env.sh
-          export PATH=$PATH:/opt/SEGGER/JLink
-          export SNR_VAR=CI_FRDM_RW612_SNR
-
-          if [ -z "${!SNR_VAR}" ]; then
-            echo "Runner environment variable '$SNR_VAR' is not set"
-            exit 1
-          fi
-
-          cat <<EOF > flash_frdm_rw612.jlink
-          r
-          h
-          loadfile gateway-frdm_rw612/zephyr.hex
-          r
-          sleep 3
-          q
-          EOF
-
-          JLinkExe \
-            -nogui 1 \
-            -if swd \
-            -speed auto \
-            -device RW612 \
-            -CommanderScript flash_frdm_rw612.jlink \
-            -SelectEmuBySN "${!SNR_VAR}"
+          scripts/ci/frdm_rw612_jlink "${CI_FRDM_RW612_SNR:?is not set}" \
+            flash gateway-frdm_rw612/zephyr.hex
 
       - name: Install pytest dependencies
         run: |
@@ -331,32 +309,7 @@ jobs:
         shell: bash
         run: |
           source /opt/credentials/runner_env.sh
-          export PATH=$PATH:/opt/SEGGER/JLink
-          export SNR_VAR=CI_FRDM_RW612_SNR
-
-          if [ -z "${!SNR_VAR}" ]; then
-            echo "Runner environment variable '$SNR_VAR' is not set"
-            exit 1
-          fi
-
-          cat <<EOF > erase_frdm_rw612.jlink
-          r
-          h
-          exec EnableEraseAllFlashBanks
-          erase 0x8000000 0x8624000
-          sleep 30
-          r
-          sleep 3
-          q
-          EOF
-
-          JLinkExe \
-            -nogui 1 \
-            -if swd \
-            -speed auto \
-            -device RW612 \
-            -CommanderScript erase_frdm_rw612.jlink \
-            -SelectEmuBySN "${!SNR_VAR}"
+          scripts/ci/frdm_rw612_jlink "${CI_FRDM_RW612_SNR:?is not set}" erase
 
       - name: Power Off USB Hub
         if: always()

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+#
+# Copyright (c) 2026 Golioth, Inc.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Usage: frdm_rw612_jlink <jlink-serial-number> flash <hex-file>
+#        frdm_rw612_jlink <jlink-serial-number> erase
+#
+# Flash or erase an frdm_rw612 through its J-Link probe.
+
+set -euo pipefail
+
+usage() {
+    echo "Usage: $0 <jlink-serial-number> flash <hex-file> | erase" >&2
+    exit 2
+}
+
+[ $# -ge 2 ] && [ -n "$1" ] || usage
+serial_number=$1
+shift
+
+case "$1" in
+    flash)
+        [ $# -eq 2 ] || usage
+        commands=(r h "loadfile $(realpath "$2")" r "sleep 3" q)
+        ;;
+    erase)
+        [ $# -eq 1 ] || usage
+        # The boot partition, both image slots and the first 16 KiB of the
+        # storage partition, which hold the LittleFS superblocks: the next
+        # boot finds no file system there and formats it
+        commands=(r h "exec EnableEraseAllFlashBanks" "erase 0x8000000 0x8624000"
+                  "sleep 30" r "sleep 3" q)
+        ;;
+    *)
+        usage
+        ;;
+esac
+
+script=$(mktemp --suffix=.jlink)
+trap 'rm -f "$script"' EXIT
+printf '%s\n' "${commands[@]}" > "$script"
+
+JLinkExe \
+    -nogui 1 \
+    -if swd \
+    -speed auto \
+    -device RW612 \
+    -CommanderScript "$script" \
+    -SelectEmuBySN "$serial_number"
