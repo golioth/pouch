@@ -27,10 +27,13 @@ case "$1" in
         ;;
     erase)
         [ $# -eq 1 ] || usage
-        # The boot partition, both image slots and the first 16 KiB of the
-        # storage partition, which hold the LittleFS superblocks: the next
-        # boot finds no file system there and formats it
-        commands=(r h "exec EnableEraseAllFlashBanks" "erase 0x8000000 0x8624000"
+        # The first 8 KiB hold the FlexSPI configuration block and the image
+        # vector table: without them the boot ROM finds no image and stays
+        # in its ISP loop. The first 16 KiB of the storage partition hold
+        # the LittleFS superblocks: the next boot finds no file system there
+        # and formats it
+        commands=(r h "exec EnableEraseAllFlashBanks"
+                  "erase 0x8000000 0x8002000" "erase 0x8620000 0x8624000"
                   r "sleep 3" q)
         ;;
     *)
