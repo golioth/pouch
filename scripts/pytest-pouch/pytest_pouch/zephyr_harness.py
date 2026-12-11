@@ -29,8 +29,8 @@ _CREDENTIALS_CHECK_PATTERN = (
 )
 
 # Output of the shell's ``retval`` command: the value alone on a line,
-# possibly after the prompt.
-_RETVAL_PATTERN = r"(?:^|\$ )(-?\d+)\s*$"
+# possibly after the prompt, which may carry colour codes.
+_RETVAL_PATTERN = r"(?:^|\$ )(?:\x1b\[[0-9;]*m)*(-?\d+)\s*$"
 _SHELL_COMMAND_TIMEOUT_S = 15.0
 _ECHO_HANDSHAKE_TIMEOUT_S = 30.0
 _ECHO_ATTEMPT_TIMEOUT_S = 2.0
