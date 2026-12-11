@@ -54,6 +54,12 @@ on:
         required: false
         type: string
         default: ""
+      gateway_artifacts:
+        description: >-
+          JSON list of the gateway firmware artifacts of the calling run to test
+          the BLE node behind, one hil-test job each (needed with gateway_board)
+        required: false
+        type: string
 
 jobs:
   build:
@@ -63,8 +69,26 @@ jobs:
     runs-on: ubuntu-24.04
     container: golioth/golioth-zephyr-base:sdk-1.0.1
     outputs:
-      scenarios: ${{ steps.scenarios.outputs.scenarios }}
+      matrix: ${{ steps.jobs.outputs.matrix }}
     steps:
+      - name: Check inputs
+        shell: bash
+        env:
+          gateway_board: ${{ inputs.gateway_board }}
+          gateway_artifacts: ${{ inputs.gateway_artifacts }}
+        run: |
+          if [ -z "$gateway_board" ]; then
+            if [ -n "$gateway_artifacts" ]; then
+              echo "::error::gateway_artifacts needs gateway_board"
+              exit 1
+            fi
+          elif ! jq -e 'type == "array" and length > 0 and
+                        all(.[]; type == "string" and test("^[A-Za-z0-9._-]+$"))' \
+                  <<< "$gateway_artifacts" > /dev/null; then
+            echo "::error::gateway_board needs gateway_artifacts, a non-empty JSON list of artifact names"
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,16 +130,33 @@ jobs:
 
           tar -cjf test_artifacts_${{ inputs.hil_board }}.tar twister-out
 
-      - name: List HIL scenarios
-        id: scenarios
+      - name: List HIL jobs
+        id: jobs
         shell: bash
+        env:
+          gateway_board: ${{ inputs.gateway_board }}
+          gateway_artifacts: ${{ inputs.gateway_artifacts }}
         run: |
           scenarios=$(jq -c '[.testsuites[].name] | unique' twister-out/testplan.json)
           if [ "$scenarios" = "[]" ]; then
             echo "::error::twister selected no scenarios for ${{ inputs.west_board }}"
             exit 1
           fi
-          echo "scenarios=$scenarios" >> "$GITHUB_OUTPUT"
+
+          gateways='[""]'
+          if [ -n "$gateway_board" ]; then
+            gateways=$gateway_artifacts
+          fi
+
+          # One job per scenario and gateway firmware; id names the job's artifacts
+          matrix=$(jq -nc --argjson scenarios "$scenarios" --argjson gateways "$gateways" '
+            {include: [$scenarios[] as $scenario | $gateways[] as $gateway | {
+              scenario: $scenario,
+              gateway: $gateway,
+              id: (if $gateway == "" then $scenario else "\($scenario)-\($gateway)" end)
+            }]}')
+          jq . <<< "$matrix"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
       - name: Build update version of firmware
         shell: bash
@@ -169,6 +210,7 @@ jobs:
             fw_update_bins_${{ inputs.hil_board }}.tar
 
   hil-test:
+    name: hil-test (${{ matrix.id }})
     permissions:
       contents: read
       actions: write
@@ -178,8 +220,10 @@ jobs:
 
     strategy:
       fail-fast: false
-      matrix:
-        scenario: ${{ fromJSON(needs.build.outputs.scenarios) }}
+      # Gateway jobs share the DUT's OTA artifact, so they run one at a time.
+      # 256, the matrix size limit, leaves the rest unlimited.
+      max-parallel: ${{ inputs.gateway_board != '' && 1 || 256 }}
+      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
 
     runs-on:
       - is_active
@@ -269,7 +313,7 @@ jobs:
         if: inputs.gateway_board == 'frdm_rw612'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: gateway-frdm_rw612-ethernet
+          name: ${{ matrix.gateway }}
           path: gateway-frdm_rw612
 
       - name: Flash gateway firmware to frdm_rw612
@@ -348,7 +392,7 @@ jobs:
         uses: ./pouch/.github/actions/safe-upload-artifacts
         with:
           secrets-json: ${{ toJson(secrets) }}
-          name: twister-run-artifacts-${{ inputs.hil_board }}-${{ matrix.scenario }}
+          name: twister-run-artifacts-${{ inputs.hil_board }}-${{ matrix.id }}
           path: |
             reports/*
             twister-out/**/*.log
@@ -360,18 +404,18 @@ jobs:
         if: success() || failure()
         env:
           hil_board: ${{ inputs.hil_board }}
-          scenario: ${{ matrix.scenario }}
+          id: ${{ matrix.id }}
         run: |
           cp twister-out/twister_suite_report.xml \
-             "twister-out/zephyr-$hil_board-$scenario.xml"
+             "twister-out/zephyr-$hil_board-$id.xml"
 
       - name: Safe upload CI report summary
         uses: ./pouch/.github/actions/safe-upload-artifacts
         if: success() || failure()
         with:
           secrets-json: ${{ toJson(secrets) }}
-          name: ci-summary-zephyr-${{ inputs.hil_board }}-${{ matrix.scenario }}
-          path: twister-out/zephyr-${{ inputs.hil_board }}-${{ matrix.scenario }}.xml
+          name: ci-summary-zephyr-${{ inputs.hil_board }}-${{ matrix.id }}
+          path: twister-out/zephyr-${{ inputs.hil_board }}-${{ matrix.id }}.xml
 
       - name: Recover DUT after the run
         if: always() && inputs.gateway_board != ''

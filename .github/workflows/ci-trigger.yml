@@ -86,6 +86,8 @@ jobs:
           - hil_board: nrf54lm20dk
             west_board: nrf54lm20dk/nrf54lm20a/cpuapp
             gateway_board: frdm_rw612
+            gateway_artifacts: >-
+              ["gateway-frdm_rw612-ethernet"]
     permissions:
       contents: read
       actions: write
@@ -94,6 +96,7 @@ jobs:
       hil_board: ${{ matrix.hil_board }}
       west_board: ${{ matrix.west_board }}
       gateway_board: ${{ matrix.gateway_board }}
+      gateway_artifacts: ${{ matrix.gateway_artifacts }}
       api_url: https://api.golioth.io
       api_key_id: PROD_CI_PROJECT_API_KEY
     secrets: inherit
