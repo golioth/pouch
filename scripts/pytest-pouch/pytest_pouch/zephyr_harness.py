@@ -112,16 +112,24 @@ def fw_update_package(request, device_object) -> str | None:
     return _read_kconfig_value(config_path, "CONFIG_EXAMPLE_FW_UPDATE_COMPONENT")
 
 
+class _Masked(str):
+    """A string that tracebacks show as ``'***'`` instead of its value."""
+
+    def __repr__(self) -> str:
+        return "'***'"
+
+
 def _wifi_credentials(request) -> WifiCreds:
     """Resolve the Wi-Fi SSID and PSK from the options or the environment.
 
     Values are never included in error messages.
     """
     values = {
-        "WIFI_SSID/--wifi-ssid": request.config.getoption("--wifi-ssid")
-        or os.getenv("WIFI_SSID"),
-        "WIFI_PSK/--wifi-psk": request.config.getoption("--wifi-psk")
-        or os.getenv("WIFI_PSK"),
+        name: _Masked(request.config.getoption(option) or os.getenv(variable) or "")
+        for name, option, variable in (
+            ("WIFI_SSID/--wifi-ssid", "--wifi-ssid", "WIFI_SSID"),
+            ("WIFI_PSK/--wifi-psk", "--wifi-psk", "WIFI_PSK"),
+        )
     }
 
     missing = [name for name, value in values.items() if not value]
@@ -169,16 +177,23 @@ def _store_wifi_credentials(device_object, wifi_creds: WifiCreds) -> None:
     """Store the Wi-Fi credentials through the device's shell.
 
     The shell echoes what it receives and twister logs all console output,
-    so echo is off while the PSK is sent. Nothing here logs the command.
+    so echo is off while the PSK is sent. Nothing here logs the command. A
+    failed write is reported without its cause, whose frames hold the command.
     """
     device_object.clear_buffer()
 
+    command = _Masked(
+        f'wifi cred add -k 1 -s "{wifi_creds.ssid}" -p "{wifi_creds.psk}"'
+    )
     try:
         _disable_shell_echo(device_object)
 
-        device_object.write(
-            f'wifi cred add -k 1 -s "{wifi_creds.ssid}" -p "{wifi_creds.psk}"\n'.encode()
-        )
+        try:
+            device_object.write(f"{command}\n".encode())
+        except Exception as error:  # noqa: BLE001
+            raise RuntimeError(
+                f"Writing to the device console failed: {type(error).__name__}"
+            ) from None
         device_object.write(b"retval\n")
         lines = device_object.readlines_until(
             regex=_RETVAL_PATTERN, timeout=_SHELL_COMMAND_TIMEOUT_S
