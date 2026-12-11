@@ -87,7 +87,10 @@ jobs:
             west_board: nrf54lm20dk/nrf54lm20a/cpuapp
             gateway_board: frdm_rw612
             gateway_artifacts: >-
-              ["gateway-frdm_rw612-ethernet"]
+              ["gateway-frdm_rw612-ethernet",
+              "gateway-frdm_rw612-wifi",
+              "gateway_custom_connect-frdm_rw612-ethernet",
+              "gateway_custom_connect-frdm_rw612-wifi"]
     permissions:
       contents: read
       actions: write
